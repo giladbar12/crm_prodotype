@@ -4,9 +4,9 @@ import { useState, useCallback } from "react";
 import Link from "next/link";
 import Toast from "./components/Toast";
 import Modal from "./components/Modal";
+import PageHeader from "./components/PageHeader";
 import {
   initialJobs,
-  initialWorkers,
   initialNotifications,
   formatCurrency,
   formatPercent,
@@ -24,11 +24,29 @@ import {
   Tooltip,
   ResponsiveContainer,
   Cell,
-  PieChart,
-  Pie,
+  CartesianGrid,
 } from "recharts";
 
 type Tab = "dashboard" | "pipeline";
+
+// Chart colors pulled from CSS variables so recharts matches the design system.
+const CHART_COLORS = {
+  commercial: "#4ECDC4",
+  insurance: "#C792EA",
+  residential: "#95D5B2",
+  amber: "#FFB300",
+  axis: "#6A6E79",
+  grid: "#262A33",
+  surface: "#15181E",
+  surfaceHi: "#242934",
+  text: "#EDE9DC",
+};
+
+const typeChartColors: Record<string, string> = {
+  Commercial: CHART_COLORS.commercial,
+  Insurance: CHART_COLORS.insurance,
+  Residential: CHART_COLORS.residential,
+};
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>("pipeline");
@@ -44,7 +62,7 @@ export default function Home() {
     notes: "",
   });
 
-  // ── Shared data ──
+  // ── Derived data ──
   const bids = jobs.filter((j) => j.stage === "Bid");
   const activeJobs = jobs.filter((j) => j.stage === "Active");
   const completed = jobs.filter((j) => j.stage === "Completed");
@@ -53,12 +71,12 @@ export default function Home() {
   // ── Pipeline handlers ──
   const handleAcceptBid = useCallback((id: string, name: string) => {
     setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, stage: "Active" as const, startDate: new Date().toISOString().split("T")[0] } : j)));
-    setToast(`✓ ${name} moved to Active Jobs`);
+    setToast(`${name} moved to Active`);
   }, []);
 
   const handleMarkComplete = useCallback((id: string, name: string) => {
     setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, stage: "Completed" as const, completedAt: new Date().toISOString().split("T")[0] } : j)));
-    setToast(`✓ ${name} completed — notification sent`);
+    setToast(`${name} complete — notification logged`);
   }, []);
 
   const handleCreateBid = (e: React.FormEvent) => {
@@ -80,7 +98,7 @@ export default function Home() {
       createdAt: new Date().toISOString().split("T")[0],
     };
     setJobs((prev) => [...prev, newJob]);
-    setToast(`✓ New bid created: ${formData.name}`);
+    setToast(`New bid logged — ${formData.name}`);
     setShowNewBidModal(false);
     setFormData({ name: "", type: "Commercial", projectedCost: "", estimatedWeeks: "", notes: "" });
   };
@@ -92,15 +110,9 @@ export default function Home() {
     ? activeJobs.reduce((s, j) => s + calcMargin(j.projectedCost, j.actualCost), 0) / activeJobs.length
     : 0;
 
-  const typeColors: Record<string, string> = { Commercial: "#1B4F72", Insurance: "#8E44AD", Residential: "#27AE60" };
   const revenueByType = (["Commercial", "Insurance", "Residential"] as JobType[]).map((type) => ({
     type,
     revenue: jobs.filter((j) => j.type === type).reduce((s, j) => s + j.projectedCost, 0),
-  }));
-
-  const jobsByType = (["Commercial", "Insurance", "Residential"] as JobType[]).map((type) => ({
-    name: type,
-    value: jobs.filter((j) => j.type === type).length,
   }));
 
   const latestNotifications = [...notifications]
@@ -109,173 +121,257 @@ export default function Home() {
 
   const getJobName = (jobId: string) => jobs.find((j) => j.id === jobId)?.name || "Unknown";
 
-  // ── Tab styles ──
-  const tabStyle = (active: boolean): React.CSSProperties => ({
-    padding: "10px 24px",
-    fontSize: 14,
-    fontWeight: 600,
-    cursor: "pointer",
-    border: "none",
-    borderBottom: active ? "3px solid #1B4F72" : "3px solid transparent",
-    background: "transparent",
-    color: active ? "#1B4F72" : "#7F8C8D",
-    transition: "all 0.2s",
-  });
-
   return (
     <>
-      {/* Header */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700 }}>Home</h1>
-        <button className="btn btn-primary" onClick={() => setShowNewBidModal(true)}>
-          + New Bid
+      {/* Title block — drawing-set header */}
+      <PageHeader
+        sheet="A.01"
+        sheetOf="01 OF 04"
+        crumbs={<>JOBSITE &nbsp;/&nbsp; <span className="amber">HOME</span></>}
+        title={<><em>Operations</em> <span className="ink-accent">Overview</span></>}
+        meta={[
+          { k: "Rev",   v: "A", accent: true },
+          { k: "Stage", v: `${activeJobs.length} ACT · ${bids.length} BID` },
+          { k: "Scale", v: "1:1" },
+        ]}
+        action={
+          <button className="btn btn-primary" onClick={() => setShowNewBidModal(true)}>
+            + New Bid
+          </button>
+        }
+      />
+
+      {/* Tabs */}
+      <div className="tabs">
+        <button className={`tab ${tab === "pipeline" ? "active" : ""}`} onClick={() => setTab("pipeline")}>
+          Pipeline
+        </button>
+        <button className={`tab ${tab === "dashboard" ? "active" : ""}`} onClick={() => setTab("dashboard")}>
+          Dashboard
         </button>
       </div>
 
-      {/* Tabs */}
-      <div style={{ borderBottom: "1px solid #E5E7EB", marginBottom: 24 }}>
-        <button style={tabStyle(tab === "pipeline")} onClick={() => setTab("pipeline")}>Pipeline</button>
-        <button style={tabStyle(tab === "dashboard")} onClick={() => setTab("dashboard")}>Dashboard</button>
-      </div>
-
-      {/* ═══════════ PIPELINE TAB ═══════════ */}
+      {/* ═════════════ PIPELINE ═════════════ */}
       {tab === "pipeline" && (
-        <div style={{ display: "flex", gap: 16 }}>
-          {/* Bids */}
-          <div className="pipeline-col">
-            <h2 style={{ color: "#E67E22" }}>Open Bids ({bids.length}) — {formatCurrency(totalByStage(bids))}</h2>
+        <div className="pipeline-grid reveal">
+          <PipelineCol
+            kind="bids"
+            title="Open Bids"
+            count={bids.length}
+            total={totalByStage(bids)}
+          >
             {bids.map((job) => (
-              <Link key={job.id} href={`/jobs/${job.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-                <div className={`job-card ${job.type.toLowerCase()}`}>
-                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>{job.name}</div>
-                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+              <Link key={job.id} href={`/jobs/${job.id}`}>
+                <div className={`job-card reticle-target ${job.type.toLowerCase()}`}>
+                  <span className="reticle-tr" /><span className="reticle-bl" />
+                  <span className="job-id">SHEET {job.id.toUpperCase()}</span>
+                  <div className="job-name">{job.name}</div>
+                  <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
                     <span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span>
+                    <span className="stamp stamp-rev">Pending Rev</span>
                   </div>
-                  <div style={{ color: "#7F8C8D", fontSize: 13, marginBottom: 10 }}>{formatCurrency(job.projectedCost)}</div>
-                  <button className="btn btn-success" style={{ fontSize: 12, padding: "5px 12px" }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleAcceptBid(job.id, job.name); }}>
-                    Accept Bid
-                  </button>
+                  <div className="job-row">
+                    <span className="job-cost">{formatCurrency(job.projectedCost)}</span>
+                    <button
+                      className="btn btn-success btn-sm"
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleAcceptBid(job.id, job.name); }}
+                    >
+                      Accept
+                    </button>
+                  </div>
                 </div>
               </Link>
             ))}
-            {bids.length === 0 && <div style={{ color: "#7F8C8D", fontSize: 13, textAlign: "center", padding: 32 }}>No open bids</div>}
-          </div>
+            {bids.length === 0 && <div className="empty-col">No open bids</div>}
+          </PipelineCol>
 
-          {/* Active */}
-          <div className="pipeline-col">
-            <h2 style={{ color: "#1B4F72" }}>Active Jobs ({activeJobs.length}) — {formatCurrency(totalByStage(activeJobs))}</h2>
+          <PipelineCol
+            kind="active"
+            title="Active Jobs"
+            count={activeJobs.length}
+            total={totalByStage(activeJobs)}
+          >
             {activeJobs.map((job) => (
-              <Link key={job.id} href={`/jobs/${job.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-                <div className={`job-card ${job.type.toLowerCase()}`}>
-                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>{job.name}</div>
-                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+              <Link key={job.id} href={`/jobs/${job.id}`}>
+                <div className={`job-card reticle-target ${job.type.toLowerCase()}`}>
+                  <span className="reticle-tr" /><span className="reticle-bl" />
+                  <span className="job-id">SHEET {job.id.toUpperCase()}</span>
+                  <div className="job-name">{job.name}</div>
+                  <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
                     <span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span>
+                    <span className="stamp stamp-info">Issued</span>
                   </div>
-                  <div style={{ color: "#7F8C8D", fontSize: 13, marginBottom: 10 }}>{formatCurrency(job.projectedCost)}</div>
-                  <button className="btn btn-outline" style={{ fontSize: 12, padding: "5px 12px" }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleMarkComplete(job.id, job.name); }}>
-                    Mark Complete
-                  </button>
+                  <div className="job-row">
+                    <span className="job-cost">{formatCurrency(job.projectedCost)}</span>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleMarkComplete(job.id, job.name); }}
+                    >
+                      Complete
+                    </button>
+                  </div>
                 </div>
               </Link>
             ))}
-            {activeJobs.length === 0 && <div style={{ color: "#7F8C8D", fontSize: 13, textAlign: "center", padding: 32 }}>No active jobs</div>}
-          </div>
+            {activeJobs.length === 0 && <div className="empty-col">No active jobs</div>}
+          </PipelineCol>
 
-          {/* Completed */}
-          <div className="pipeline-col">
-            <h2 style={{ color: "#27AE60" }}>Completed ({completed.length}) — {formatCurrency(totalByStage(completed))}</h2>
+          <PipelineCol
+            kind="completed"
+            title="Completed"
+            count={completed.length}
+            total={totalByStage(completed)}
+          >
             {completed.map((job) => (
-              <Link key={job.id} href={`/jobs/${job.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-                <div className={`job-card ${job.type.toLowerCase()}`}>
-                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>{job.name}</div>
-                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+              <Link key={job.id} href={`/jobs/${job.id}`}>
+                <div className={`job-card reticle-target ${job.type.toLowerCase()}`}>
+                  <span className="reticle-tr" /><span className="reticle-bl" />
+                  <span className="job-id">SHEET {job.id.toUpperCase()}</span>
+                  <div className="job-name">{job.name}</div>
+                  <div style={{ display: "flex", gap: 6, marginBottom: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span>
+                    <span className="stamp stamp-ok">Approved</span>
                   </div>
-                  <div style={{ color: "#7F8C8D", fontSize: 13 }}>{formatCurrency(job.projectedCost)}</div>
+                  <div className="job-cost">{formatCurrency(job.projectedCost)}</div>
                 </div>
               </Link>
             ))}
-            {completed.length === 0 && <div style={{ color: "#7F8C8D", fontSize: 13, textAlign: "center", padding: 32 }}>No completed jobs</div>}
-          </div>
+            {completed.length === 0 && <div className="empty-col">No completed jobs</div>}
+          </PipelineCol>
         </div>
       )}
 
-      {/* ═══════════ DASHBOARD TAB ═══════════ */}
+      {/* ═════════════ DASHBOARD ═════════════ */}
       {tab === "dashboard" && (
-        <div>
-          {/* Stat cards */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 16, marginBottom: 28 }}>
-            <div className="stat-card">
-              <h3>Active Jobs</h3>
-              <div className="value" style={{ color: "#27AE60" }}>{activeJobs.length}</div>
-            </div>
-            <div className="stat-card">
-              <h3>Open Bids</h3>
-              <div className="value" style={{ color: "#E67E22" }}>{bids.length}</div>
-            </div>
-            <div className="stat-card">
-              <h3>Projected Revenue</h3>
-              <div className="value" style={{ color: "#1B4F72", fontSize: 20 }}>{formatCurrency(projectedTotal)}</div>
-            </div>
-            <div className="stat-card">
-              <h3>Actual Costs</h3>
-              <div className="value" style={{ color: "#27AE60", fontSize: 20 }}>{formatCurrency(actualTotal)}</div>
-            </div>
-            <div className="stat-card">
-              <h3>Avg Margin</h3>
-              <div className="value" style={{ color: avgMargin >= 10 ? "#27AE60" : "#E67E22" }}>{formatPercent(avgMargin)}</div>
+        <div className="reveal">
+          {/* Hero metric — projected revenue, set against a dimension-line background */}
+          <div className="surface halftone" style={{ marginBottom: 24, padding: "28px 32px 26px", position: "relative" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 24, flexWrap: "wrap" }}>
+              <div>
+                <div className="label-caps" style={{ color: "var(--text-muted)", marginBottom: 10 }}>
+                  Portfolio · Projected Revenue
+                </div>
+                <div className="hero-numeric">
+                  {formatCurrency(projectedTotal)}
+                  <span className="unit">USD</span>
+                </div>
+                <div className="fig-caption" style={{ marginTop: 14 }}>
+                  <span className="amber">FIG 01 —</span> Active + Bids, total projected value across the active sheet set.
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap" }}>
+                <MiniStat k="Active" v={String(activeJobs.length).padStart(2, "0")} accent="cyan" />
+                <MiniStat k="Bids"   v={String(bids.length).padStart(2, "0")}       accent="amber" />
+                <MiniStat k="Margin" v={formatPercent(avgMargin)} accent={avgMargin >= 10 ? "green" : "amber"} />
+              </div>
             </div>
           </div>
 
-          {/* Charts row */}
-          <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 20, marginBottom: 28 }}>
-            <div style={{ background: "white", borderRadius: 12, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
-              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 16, marginTop: 0 }}>Revenue by Job Type</h2>
+          {/* Dimension-line stats row */}
+          <div className="grid-cols-auto" style={{ marginBottom: 32 }}>
+            <div className="stat stat-dim stat-cyan">
+              <span className="dim-right-tick" />
+              <span className="dim-label">A · Active</span>
+              <span className="stat-label">Active Jobs</span>
+              <span className="stat-value val-cyan">{String(activeJobs.length).padStart(2, "0")}</span>
+              <div className="stat-meta">IN PROGRESS</div>
+            </div>
+            <div className="stat stat-dim stat-primary">
+              <span className="dim-right-tick" />
+              <span className="dim-label">B · Bids</span>
+              <span className="stat-label">Open Bids</span>
+              <span className="stat-value val-amber">{String(bids.length).padStart(2, "0")}</span>
+              <div className="stat-meta">AWAITING APPROVAL</div>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Projected Revenue</span>
+              <span className="stat-value" style={{ fontSize: 20 }}>{formatCurrency(projectedTotal)}</span>
+              <div className="stat-meta">ACTIVE + BIDS</div>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Actual Costs</span>
+              <span className="stat-value" style={{ fontSize: 20 }}>{formatCurrency(actualTotal)}</span>
+              <div className="stat-meta">BOOKED TO DATE</div>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Avg Margin</span>
+              <span className={`stat-value ${avgMargin >= 10 ? "val-green" : "val-amber"}`}>{formatPercent(avgMargin)}</span>
+              <div className="stat-meta">ACTIVE JOBS</div>
+            </div>
+          </div>
+
+          {/* Chart + Notifications */}
+          <div className="grid-2-1" style={{ marginBottom: 32 }}>
+            <div className="surface">
+              <div className="section-head" style={{ margin: "0 0 20px", paddingBottom: 12 }}>
+                <h2>Revenue by Type</h2>
+                <span className="section-hint">USD · PROJECTED</span>
+              </div>
               <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={revenueByType}>
-                  <XAxis dataKey="type" />
-                  <YAxis />
-                  <Tooltip formatter={(v) => formatCurrency(v as number)} />
+                <BarChart data={revenueByType} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                  <CartesianGrid stroke={CHART_COLORS.grid} vertical={false} />
+                  <XAxis
+                    dataKey="type"
+                    stroke={CHART_COLORS.axis}
+                    tick={{ fill: CHART_COLORS.axis, fontSize: 11, fontFamily: "var(--font-mono)", letterSpacing: 2 }}
+                    axisLine={{ stroke: CHART_COLORS.grid }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    stroke={CHART_COLORS.axis}
+                    tick={{ fill: CHART_COLORS.axis, fontSize: 10, fontFamily: "var(--font-mono)" }}
+                    axisLine={{ stroke: CHART_COLORS.grid }}
+                    tickLine={false}
+                    tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "rgba(255,179,0,0.06)" }}
+                    contentStyle={{
+                      background: CHART_COLORS.surfaceHi,
+                      border: `1px solid ${CHART_COLORS.grid}`,
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 11,
+                      color: CHART_COLORS.text,
+                    }}
+                    formatter={(v) => formatCurrency(v as number)}
+                  />
                   <Bar dataKey="revenue">
-                    {revenueByType.map((e, i) => <Cell key={i} fill={typeColors[e.type]} />)}
+                    {revenueByType.map((e, i) => <Cell key={i} fill={typeChartColors[e.type]} />)}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
 
-            {/* Notifications */}
             <div>
-              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12, marginTop: 0 }}>Notifications</h2>
+              <div className="section-head" style={{ margin: "0 0 14px", paddingBottom: 10 }}>
+                <h2>Notifications</h2>
+                <span className="section-hint">{latestNotifications.filter(n => !n.read).length} NEW</span>
+              </div>
               {latestNotifications.map((n) => (
-                <div key={n.id} style={{
-                  background: "white", borderRadius: 8, padding: 12, marginBottom: 8,
-                  borderLeft: `4px solid ${n.type === "success" ? "#27AE60" : n.type === "warning" ? "#E67E22" : "#1B4F72"}`,
-                  boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
-                }}>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 500, fontSize: 13, marginBottom: 2 }}>{getJobName(n.jobId)}</div>
-                      <div style={{ color: "#7F8C8D", fontSize: 12 }}>{n.message}</div>
-                    </div>
-                    {!n.read && <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#1B4F72", marginTop: 4 }} />}
-                  </div>
+                <div key={n.id} className={`notif type-${n.type}`}>
+                  {!n.read && <span className="n-dot" />}
+                  <div className="n-title">{getJobName(n.jobId)}</div>
+                  <div className="n-body">{n.message}</div>
                 </div>
               ))}
             </div>
           </div>
 
           {/* Active jobs table */}
-          <div style={{ background: "white", borderRadius: 12, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
-            <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12, marginTop: 0 }}>Active Jobs</h2>
+          <div className="surface">
+            <div className="section-head" style={{ margin: "0 0 10px", paddingBottom: 12 }}>
+              <h2>Active Jobs</h2>
+              <span className="section-hint">{activeJobs.length} IN PROGRESS</span>
+            </div>
             <table className="data-table">
               <thead>
                 <tr>
                   <th>Name</th>
                   <th>Type</th>
-                  <th>Projected</th>
-                  <th>Actual</th>
-                  <th>Margin</th>
-                  <th>Workers</th>
+                  <th className="num">Projected</th>
+                  <th className="num">Actual</th>
+                  <th className="num">Margin</th>
+                  <th className="num">Workers</th>
                 </tr>
               </thead>
               <tbody>
@@ -283,12 +379,16 @@ export default function Home() {
                   const m = calcMargin(j.projectedCost, j.actualCost);
                   return (
                     <tr key={j.id}>
-                      <td><Link href={`/jobs/${j.id}`} style={{ color: "#1B4F72", fontWeight: 500, textDecoration: "none" }}>{j.name}</Link></td>
+                      <td><Link href={`/jobs/${j.id}`} className="link">{j.name}</Link></td>
                       <td><span className={`tag ${j.type.toLowerCase()}`}>{j.type}</span></td>
-                      <td>{formatCurrency(j.projectedCost)}</td>
-                      <td>{formatCurrency(j.actualCost)}</td>
-                      <td style={{ color: m >= 10 ? "#27AE60" : m >= 0 ? "#E67E22" : "#E74C3C", fontWeight: 600 }}>{formatPercent(m)}</td>
-                      <td>{j.workers.length}</td>
+                      <td className="num">{formatCurrency(j.projectedCost)}</td>
+                      <td className="num">{formatCurrency(j.actualCost)}</td>
+                      <td className="num">
+                        <span className={m >= 10 ? "val-up" : m >= 0 ? "val-flat" : "val-down"} style={{ fontWeight: 600 }}>
+                          {formatPercent(m)}
+                        </span>
+                      </td>
+                      <td className="num">{j.workers.length}</td>
                     </tr>
                   );
                 })}
@@ -298,15 +398,22 @@ export default function Home() {
         </div>
       )}
 
-      {/* ═══════════ NEW BID MODAL ═══════════ */}
+      {/* ═════════════ MODAL ═════════════ */}
       {showNewBidModal && (
         <Modal title="New Bid" onClose={() => setShowNewBidModal(false)}>
           <form onSubmit={handleCreateBid}>
-            <div style={{ marginBottom: 16 }}>
+            <div style={{ marginBottom: 18 }}>
               <label className="label">Job Name</label>
-              <input className="input" type="text" name="name" value={formData.name} onChange={(e) => setFormData((p) => ({ ...p, name: e.target.value }))} required placeholder="e.g., Smith Residence Renovation" />
+              <input
+                className="input"
+                type="text"
+                value={formData.name}
+                onChange={(e) => setFormData((p) => ({ ...p, name: e.target.value }))}
+                required
+                placeholder="e.g., Smith Residence Renovation"
+              />
             </div>
-            <div style={{ marginBottom: 16 }}>
+            <div style={{ marginBottom: 18 }}>
               <label className="label">Job Type</label>
               <select className="input" value={formData.type} onChange={(e) => setFormData((p) => ({ ...p, type: e.target.value as JobType }))}>
                 <option value="Commercial">Commercial</option>
@@ -314,24 +421,101 @@ export default function Home() {
                 <option value="Residential">Residential</option>
               </select>
             </div>
-            <div style={{ marginBottom: 16 }}>
-              <label className="label">Projected Cost ($)</label>
-              <input className="input" type="number" value={formData.projectedCost} onChange={(e) => setFormData((p) => ({ ...p, projectedCost: e.target.value }))} required placeholder="0" />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 18 }}>
+              <div>
+                <label className="label">Projected Cost ($)</label>
+                <input className="input" type="number" value={formData.projectedCost} onChange={(e) => setFormData((p) => ({ ...p, projectedCost: e.target.value }))} required placeholder="0" />
+              </div>
+              <div>
+                <label className="label">Weeks</label>
+                <input className="input" type="number" value={formData.estimatedWeeks} onChange={(e) => setFormData((p) => ({ ...p, estimatedWeeks: e.target.value }))} required placeholder="0" />
+              </div>
             </div>
-            <div style={{ marginBottom: 16 }}>
-              <label className="label">Estimated Weeks</label>
-              <input className="input" type="number" value={formData.estimatedWeeks} onChange={(e) => setFormData((p) => ({ ...p, estimatedWeeks: e.target.value }))} required placeholder="0" />
-            </div>
-            <div style={{ marginBottom: 20 }}>
+            <div style={{ marginBottom: 24 }}>
               <label className="label">Notes</label>
               <textarea className="input" value={formData.notes} onChange={(e) => setFormData((p) => ({ ...p, notes: e.target.value }))} placeholder="Additional details..." rows={3} />
             </div>
-            <button type="submit" className="btn btn-primary">Create Bid</button>
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+              <button type="button" className="btn btn-ghost" onClick={() => setShowNewBidModal(false)}>Cancel</button>
+              <button type="submit" className="btn btn-primary">Create Bid</button>
+            </div>
           </form>
         </Modal>
       )}
 
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}
     </>
+  );
+}
+
+/* ── Pipeline column subcomponent ──────────────────────────────────────── */
+
+const SHEET_CODES: Record<"bids" | "active" | "completed", string> = {
+  bids: "P.01",
+  active: "P.02",
+  completed: "P.03",
+};
+
+function PipelineCol({
+  kind,
+  title,
+  count,
+  total,
+  children,
+}: {
+  kind: "bids" | "active" | "completed";
+  title: string;
+  count: number;
+  total: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`pipeline-col col-${kind}`}>
+      <div className="col-head">
+        <div className="col-title">
+          {title}
+          <span className="col-count">[{String(count).padStart(2, "0")}]</span>
+        </div>
+        <span className="col-total">{formatCurrency(total)}</span>
+      </div>
+      <div className="col-sheet">
+        <span>SHEET <span className="amber">{SHEET_CODES[kind]}</span></span>
+        <span>PIPELINE · REV A</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/* ── MiniStat — compact KV callout used beside the hero metric ────────── */
+
+function MiniStat({ k, v, accent }: { k: string; v: string; accent: "cyan" | "amber" | "green" }) {
+  const color =
+    accent === "cyan"  ? "var(--cyan)"    :
+    accent === "green" ? "var(--success)" :
+                         "var(--amber)";
+  return (
+    <div style={{
+      borderLeft: `2px solid ${color}`,
+      paddingLeft: 12,
+      minWidth: 88,
+    }}>
+      <div style={{
+        fontFamily: "var(--font-mono)",
+        fontSize: 9,
+        letterSpacing: "0.24em",
+        textTransform: "uppercase",
+        color: "var(--text-muted)",
+      }}>{k}</div>
+      <div style={{
+        fontFamily: "var(--font-mono)",
+        fontSize: 20,
+        fontVariantNumeric: "tabular-nums",
+        fontWeight: 600,
+        color,
+        letterSpacing: "-0.01em",
+        marginTop: 4,
+      }}>{v}</div>
+    </div>
   );
 }
