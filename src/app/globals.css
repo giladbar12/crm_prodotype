@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+:root {
+  --accent: #1B4F72;
+  --accent-light: #D6EAF8;
+  --green: #27AE60;
+  --orange: #E67E22;
+  --red: #E74C3C;
+  --purple: #8E44AD;
+  --dark: #2C3E50;
+  --gray: #7F8C8D;
+  --light: #F8F9FA;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: #F4F6F7;
+  color: var(--dark);
+}
+
+/* Sidebar */
+.sidebar { width: 240px; background: var(--accent); min-height: 100vh; }
+.sidebar a { display: flex; align-items: center; gap: 10px; padding: 12px 20px; color: rgba(255,255,255,0.7); text-decoration: none; font-size: 14px; transition: all 0.2s; }
+.sidebar a:hover, .sidebar a.active { background: rgba(255,255,255,0.1); color: white; }
+
+/* Cards */
+.stat-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+.stat-card h3 { font-size: 13px; color: var(--gray); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+.stat-card .value { font-size: 28px; font-weight: 700; }
+
+/* Pipeline columns */
+.pipeline-col { background: #F0F2F5; border-radius: 12px; padding: 12px; min-height: 400px; flex: 1; }
+.pipeline-col h2 { font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px; padding: 0 4px; }
+.job-card { background: white; border-radius: 8px; padding: 14px; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.06); cursor: pointer; transition: box-shadow 0.2s; border-left: 4px solid transparent; }
+.job-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+.job-card.commercial { border-left-color: var(--accent); }
+.job-card.insurance { border-left-color: var(--purple); }
+.job-card.residential { border-left-color: var(--green); }
+
+/* Tags */
+.tag { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; }
+.tag.commercial { background: var(--accent-light); color: var(--accent); }
+.tag.insurance { background: #F4ECF7; color: var(--purple); }
+.tag.residential { background: #EAFAF1; color: var(--green); }
+.tag.bid { background: #FEF5E7; color: var(--orange); }
+.tag.active { background: var(--accent-light); color: var(--accent); }
+.tag.completed { background: #EAFAF1; color: var(--green); }
+
+/* Status badges for materials */
+.status { padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+.status.needed { background: #FDEDEC; color: var(--red); }
+.status.ordered { background: #FEF5E7; color: var(--orange); }
+.status.delivered { background: #EAFAF1; color: var(--green); }
+
+/* Tables */
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th { background: var(--accent); color: white; padding: 10px 14px; text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+.data-table th:first-child { border-radius: 8px 0 0 0; }
+.data-table th:last-child { border-radius: 0 8px 0 0; }
+.data-table td { padding: 10px 14px; border-bottom: 1px solid #ECF0F1; font-size: 14px; }
+.data-table tr:hover { background: #F8F9FA; }
+
+/* Buttons */
+.btn { padding: 8px 18px; border-radius: 8px; font-size: 14px; font-weight: 500; cursor: pointer; border: none; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px; }
+.btn-primary { background: var(--accent); color: white; }
+.btn-primary:hover { background: #154360; }
+.btn-success { background: var(--green); color: white; }
+.btn-success:hover { background: #1E8449; }
+.btn-danger { background: var(--red); color: white; }
+.btn-outline { background: transparent; border: 1px solid #D5D8DC; color: var(--dark); }
+.btn-outline:hover { background: #F8F9FA; }
+
+/* Modal */
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.modal { background: white; border-radius: 16px; padding: 28px; width: 90%; max-width: 500px; box-shadow: 0 20px 60px rgba(0,0,0,0.15); }
+.modal h2 { font-size: 20px; font-weight: 700; margin-bottom: 20px; }
+
+/* Form inputs */
+.input { width: 100%; padding: 10px 14px; border: 1px solid #D5D8DC; border-radius: 8px; font-size: 14px; outline: none; transition: border 0.2s; }
+.input:focus { border-color: var(--accent); }
+.label { display: block; font-size: 13px; font-weight: 500; color: var(--gray); margin-bottom: 6px; }
+
+/* Toast notification */
+.toast { position: fixed; bottom: 24px; right: 24px; background: var(--accent); color: white; padding: 14px 24px; border-radius: 10px; font-size: 14px; box-shadow: 0 8px 30px rgba(0,0,0,0.12); z-index: 100; animation: slideIn 0.3s ease; }
+@keyframes slideIn { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
