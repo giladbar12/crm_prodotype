@@ -1,41 +1,51 @@
 "use client";
 
 import { useState } from "react";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
 import Toast from "../components/Toast";
+import PageHeader from "../components/PageHeader";
 import { initialJobs, formatCurrency, formatPercent } from "@/data/store";
+
+const CHART = {
+  commercial: "#4ECDC4",
+  insurance: "#C792EA",
+  residential: "#95D5B2",
+  axis: "#6A6E79",
+  grid: "#262A33",
+  surfaceHi: "#242934",
+  text: "#EDE9DC",
+  success: "#95D5B2",
+  danger: "#FF6B6B",
+};
+
+const typeColors: Record<string, string> = {
+  Commercial: CHART.commercial,
+  Insurance: CHART.insurance,
+  Residential: CHART.residential,
+};
 
 export default function Reports() {
   const [selectedYear, setSelectedYear] = useState("2025-2026");
   const [toast, setToast] = useState<string | null>(null);
 
-  // Get completed jobs
   const completedJobs = initialJobs.filter((j) => j.stage === "Completed");
 
-  // ── Section 1: Revenue by Job Type ──
   const revenueByType = initialJobs.reduce(
     (acc, job) => {
       const existing = acc.find((item) => item.type === job.type);
-      if (existing) {
-        existing.revenue += job.projectedCost;
-      } else {
-        acc.push({ type: job.type, revenue: job.projectedCost });
-      }
+      if (existing) existing.revenue += job.projectedCost;
+      else acc.push({ type: job.type, revenue: job.projectedCost });
       return acc;
     },
     [] as Array<{ type: string; revenue: number }>
   );
 
-  // ── Section 2: Revenue vs. Expenses ──
   const totalRevenue = completedJobs.reduce((sum, j) => sum + j.projectedCost, 0);
   const totalExpenses = completedJobs.reduce((sum, j) => sum + j.actualCost, 0);
   const netProfit = totalRevenue - totalExpenses;
 
-  const revenuVsExpensesData = [
-    { category: "Amount", revenue: totalRevenue, expenses: totalExpenses },
-  ];
+  const revVsExp = [{ category: "Totals", revenue: totalRevenue, expenses: totalExpenses }];
 
-  // ── Section 3: Per-Job Profit & Loss ──
   const profitLossData = completedJobs
     .map((job) => ({
       id: job.id,
@@ -49,163 +59,170 @@ export default function Reports() {
     .sort((a, b) => b.profit - a.profit);
 
   const handleExportCSV = () => {
-    const headers = ["Job Name", "Type", "Revenue", "Expenses", "Profit", "Margin %"];
-    const rows = profitLossData.map((item) => [
-      item.name,
-      item.type,
-      item.revenue,
-      item.expenses,
-      item.profit,
-      item.margin.toFixed(1),
-    ]);
-
-    const csv = [headers, ...rows].map((row) => row.join(",")).join("\n");
-    console.log(csv); // Dummy function
-    setToast("📊 CSV export simulated — dummy function");
-  };
-
-  const getTypeColor = (type: string) => {
-    switch (type) {
-      case "Commercial":
-        return "#1B4F72";
-      case "Insurance":
-        return "#8E44AD";
-      case "Residential":
-        return "#27AE60";
-      default:
-        return "#7F8C8D";
-    }
-  };
-
-  const getProfitColor = (profit: number) => {
-    return profit >= 0 ? "#27AE60" : "#E74C3C";
-  };
-
-  const getMarginColor = (margin: number) => {
-    if (margin >= 10) return "#27AE60";
-    if (margin >= 0) return "#E67E22";
-    return "#E74C3C";
+    setToast("CSV export simulated — stub");
   };
 
   return (
     <>
-      {/* Page header with year dropdown */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32 }}>
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700 }}>Reports</h1>
-        <select
-          value={selectedYear}
-          onChange={(e) => setSelectedYear(e.target.value)}
-          className="input"
-          style={{ width: 180, fontSize: 14 }}
-        >
-          <option value="2024-2025">2024-2025</option>
-          <option value="2025-2026">2025-2026</option>
-          <option value="2026-2027">2026-2027</option>
-        </select>
-      </div>
+      <PageHeader
+        sheet="A.04"
+        sheetOf="04 OF 04"
+        crumbs={<>JOBSITE &nbsp;/&nbsp; <span className="amber">REPORTS</span></>}
+        title={<><em>Financial</em> <span className="ink-accent">Reports</span></>}
+        meta={[
+          { k: "Rev",    v: "A", accent: true },
+          { k: "FY",     v: selectedYear },
+          { k: "Scale",  v: "1:1" },
+        ]}
+        action={
+          <select
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(e.target.value)}
+            className="input"
+            style={{ width: 180 }}
+          >
+            <option value="2024-2025">FY 2024–2025</option>
+            <option value="2025-2026">FY 2025–2026</option>
+            <option value="2026-2027">FY 2026–2027</option>
+          </select>
+        }
+      />
 
-      {/* Section 1: Revenue by Job Type */}
-      <div style={{ marginBottom: 32 }}>
-        <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 16, color: "var(--dark)" }}>Revenue by Job Type</h2>
-        <div style={{ background: "white", borderRadius: 12, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
+      <div className="reveal">
+        {/* Section 1: Revenue by Type */}
+        <div className="section-head" style={{ marginTop: 0 }}>
+          <h2>Revenue by Job Type</h2>
+          <span className="section-hint">PROJECTED · ALL STAGES</span>
+        </div>
+        <div className="surface" style={{ marginBottom: 40 }}>
           <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={revenueByType}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#ECF0F1" />
-              <XAxis dataKey="type" />
-              <YAxis />
-              <Tooltip formatter={(value) => formatCurrency(value as number)} />
-              <Bar
-                dataKey="revenue"
-                fill="#1B4F72"
-                radius={[8, 8, 0, 0]}
-                label={{ position: "top", formatter: (value) => formatCurrency(value as number) }}
+            <BarChart data={revenueByType} margin={{ top: 20, right: 20, left: 0, bottom: 0 }}>
+              <CartesianGrid stroke={CHART.grid} vertical={false} />
+              <XAxis
+                dataKey="type"
+                stroke={CHART.axis}
+                tick={{ fill: CHART.axis, fontSize: 11, fontFamily: "var(--font-mono)", letterSpacing: 2 }}
+                axisLine={{ stroke: CHART.grid }}
+                tickLine={false}
               />
+              <YAxis
+                stroke={CHART.axis}
+                tick={{ fill: CHART.axis, fontSize: 10, fontFamily: "var(--font-mono)" }}
+                axisLine={{ stroke: CHART.grid }}
+                tickLine={false}
+                tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
+              />
+              <Tooltip
+                cursor={{ fill: "rgba(255,179,0,0.06)" }}
+                contentStyle={{
+                  background: CHART.surfaceHi,
+                  border: `1px solid ${CHART.grid}`,
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                  color: CHART.text,
+                }}
+                formatter={(v) => formatCurrency(v as number)}
+              />
+              <Bar dataKey="revenue">
+                {revenueByType.map((e, i) => <Cell key={i} fill={typeColors[e.type]} />)}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </div>
 
-      {/* Section 2: Revenue vs. Expenses */}
-      <div style={{ marginBottom: 32 }}>
-        <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 16, color: "var(--dark)" }}>Revenue vs. Expenses</h2>
+        {/* Section 2: Revenue vs Expenses */}
+        <div className="section-head">
+          <h2>Revenue vs Expenses</h2>
+          <span className="section-hint">COMPLETED JOBS ONLY</span>
+        </div>
 
-        {/* Stat cards */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginBottom: 24 }}>
-          <div style={{ background: "white", borderRadius: 12, padding: 20, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
-            <div style={{ fontSize: 13, color: "var(--gray)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>
-              Total Revenue
-            </div>
-            <div style={{ fontSize: 28, fontWeight: 700, color: "#27AE60" }}>{formatCurrency(totalRevenue)}</div>
+        <div className="grid-1-1-1" style={{ marginBottom: 20 }}>
+          <div className="stat">
+            <span className="stat-label">Total Revenue</span>
+            <span className="stat-value val-green" style={{ fontSize: 22 }}>{formatCurrency(totalRevenue)}</span>
           </div>
-
-          <div style={{ background: "white", borderRadius: 12, padding: 20, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
-            <div style={{ fontSize: 13, color: "var(--gray)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>
-              Total Expenses
-            </div>
-            <div style={{ fontSize: 28, fontWeight: 700, color: "#E74C3C" }}>{formatCurrency(totalExpenses)}</div>
+          <div className="stat">
+            <span className="stat-label">Total Expenses</span>
+            <span className="stat-value val-red" style={{ fontSize: 22 }}>{formatCurrency(totalExpenses)}</span>
           </div>
-
-          <div style={{ background: "white", borderRadius: 12, padding: 20, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
-            <div style={{ fontSize: 13, color: "var(--gray)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>
-              Net Profit
-            </div>
-            <div style={{ fontSize: 28, fontWeight: 700, color: netProfit >= 0 ? "#27AE60" : "#E74C3C" }}>
+          <div className="stat stat-primary">
+            <span className="stat-label">Net Profit</span>
+            <span className={`stat-value ${netProfit >= 0 ? "val-green" : "val-red"}`} style={{ fontSize: 22 }}>
               {formatCurrency(netProfit)}
-            </div>
+            </span>
           </div>
         </div>
 
-        {/* Bar chart comparing revenue and expenses */}
-        <div style={{ background: "white", borderRadius: 12, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={revenuVsExpensesData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#ECF0F1" />
-              <XAxis dataKey="category" />
-              <YAxis />
-              <Tooltip formatter={(value) => formatCurrency(value as number)} />
-              <Legend />
-              <Bar dataKey="revenue" fill="#27AE60" radius={[8, 8, 0, 0]} label={{ position: "top", formatter: (value) => formatCurrency(value as number) }} />
-              <Bar dataKey="expenses" fill="#E74C3C" radius={[8, 8, 0, 0]} label={{ position: "top", formatter: (value) => formatCurrency(value as number) }} />
+        <div className="surface" style={{ marginBottom: 40 }}>
+          <ResponsiveContainer width="100%" height={280}>
+            <BarChart data={revVsExp} margin={{ top: 20, right: 20, left: 0, bottom: 0 }}>
+              <CartesianGrid stroke={CHART.grid} vertical={false} />
+              <XAxis
+                dataKey="category"
+                stroke={CHART.axis}
+                tick={{ fill: CHART.axis, fontSize: 11, fontFamily: "var(--font-mono)", letterSpacing: 2 }}
+                axisLine={{ stroke: CHART.grid }}
+                tickLine={false}
+              />
+              <YAxis
+                stroke={CHART.axis}
+                tick={{ fill: CHART.axis, fontSize: 10, fontFamily: "var(--font-mono)" }}
+                axisLine={{ stroke: CHART.grid }}
+                tickLine={false}
+                tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
+              />
+              <Tooltip
+                cursor={{ fill: "rgba(255,179,0,0.06)" }}
+                contentStyle={{
+                  background: CHART.surfaceHi,
+                  border: `1px solid ${CHART.grid}`,
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                  color: CHART.text,
+                }}
+                formatter={(v) => formatCurrency(v as number)}
+              />
+              <Legend wrapperStyle={{ fontFamily: "var(--font-mono)", fontSize: 11, color: CHART.text, letterSpacing: 2, textTransform: "uppercase" }} />
+              <Bar dataKey="revenue" fill={CHART.success} />
+              <Bar dataKey="expenses" fill={CHART.danger} />
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </div>
 
-      {/* Section 3: Per-Job Profit & Loss */}
-      <div style={{ marginBottom: 32 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-          <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--dark)", margin: 0 }}>Per-Job Profit & Loss</h2>
-          <button className="btn btn-outline" onClick={handleExportCSV}>
-            Export CSV
-          </button>
+        {/* Section 3: P&L */}
+        <div className="section-head">
+          <h2>Per-Job Profit &amp; Loss</h2>
+          <button className="btn btn-ghost btn-sm" onClick={handleExportCSV}>Export CSV</button>
         </div>
 
-        <div style={{ background: "white", borderRadius: 12, padding: 0, boxShadow: "0 1px 3px rgba(0,0,0,0.08)", overflowX: "auto" }}>
+        <div className="surface" style={{ padding: 0 }}>
           <table className="data-table">
             <thead>
               <tr>
                 <th>Job Name</th>
                 <th>Type</th>
-                <th>Revenue</th>
-                <th>Expenses</th>
-                <th>Profit</th>
-                <th>Margin %</th>
+                <th className="num">Revenue</th>
+                <th className="num">Expenses</th>
+                <th className="num">Profit</th>
+                <th className="num">Margin %</th>
               </tr>
             </thead>
             <tbody>
               {profitLossData.map((item) => (
                 <tr key={item.id}>
                   <td style={{ fontWeight: 500 }}>{item.name}</td>
-                  <td>
-                    <span className={`tag ${item.type.toLowerCase()}`}>{item.type}</span>
+                  <td><span className={`tag ${item.type.toLowerCase()}`}>{item.type}</span></td>
+                  <td className="num">{formatCurrency(item.revenue)}</td>
+                  <td className="num">{formatCurrency(item.expenses)}</td>
+                  <td className="num">
+                    <span className={item.profit >= 0 ? "val-up" : "val-down"} style={{ fontWeight: 600 }}>
+                      {formatCurrency(item.profit)}
+                    </span>
                   </td>
-                  <td>{formatCurrency(item.revenue)}</td>
-                  <td>{formatCurrency(item.expenses)}</td>
-                  <td style={{ fontWeight: 600, color: getProfitColor(item.profit) }}>
-                    {formatCurrency(item.profit)}
-                  </td>
-                  <td style={{ fontWeight: 600, color: getMarginColor(item.margin) }}>
-                    {formatPercent(item.margin)}
+                  <td className="num">
+                    <span className={item.margin >= 10 ? "val-up" : item.margin >= 0 ? "val-flat" : "val-down"} style={{ fontWeight: 600 }}>
+                      {formatPercent(item.margin)}
+                    </span>
                   </td>
                 </tr>
               ))}
@@ -214,7 +231,6 @@ export default function Reports() {
         </div>
       </div>
 
-      {/* Toast notification */}
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}
     </>
   );

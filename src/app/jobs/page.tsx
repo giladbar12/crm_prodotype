@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import PageHeader from "../components/PageHeader";
 import { initialJobs, initialWorkers, formatCurrency, calcMargin, calcLaborCost, calcMaterialsCost } from "@/data/store";
 import type { Job, JobType, JobStage } from "@/data/store";
 
@@ -18,25 +19,31 @@ export default function AllJobsPage() {
   });
 
   return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>All Jobs</h1>
-        <span style={{ color: "#7F8C8D", fontSize: 14 }}>{filtered.length} of {jobs.length} jobs</span>
-      </div>
+    <>
+      {/* Title block */}
+      <PageHeader
+        sheet="A.02"
+        sheetOf="02 OF 04"
+        crumbs={<>JOBSITE &nbsp;/&nbsp; <span className="amber">ALL JOBS</span></>}
+        title={<><em>Job</em> <span className="ink-accent">Register</span></>}
+        meta={[
+          { k: "Rev",     v: "A", accent: true },
+          { k: "Visible", v: `${String(filtered.length).padStart(2, "0")} / ${String(jobs.length).padStart(2, "0")}` },
+          { k: "Scale",   v: "1:1" },
+        ]}
+      />
 
       {/* Filters */}
-      <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
+      <div className="reveal" style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 12, marginBottom: 24 }}>
         <input
           type="text"
           placeholder="Search jobs..."
           className="input"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          style={{ maxWidth: 260 }}
         />
         <select
           className="input"
-          style={{ maxWidth: 160 }}
           value={filterType}
           onChange={(e) => setFilterType(e.target.value as JobType | "All")}
         >
@@ -47,7 +54,6 @@ export default function AllJobsPage() {
         </select>
         <select
           className="input"
-          style={{ maxWidth: 160 }}
           value={filterStage}
           onChange={(e) => setFilterStage(e.target.value as JobStage | "All")}
         >
@@ -59,58 +65,63 @@ export default function AllJobsPage() {
       </div>
 
       {/* Table */}
-      <div style={{ background: "white", borderRadius: 12, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
+      <div className="surface" style={{ padding: 0 }}>
         <table className="data-table">
           <thead>
             <tr>
               <th>Job Name</th>
               <th>Type</th>
               <th>Stage</th>
-              <th>Projected</th>
-              <th>Actual</th>
-              <th>Margin</th>
-              <th>Materials</th>
-              <th>Workers</th>
+              <th className="num">Projected</th>
+              <th className="num">Actual</th>
+              <th className="num">Margin</th>
+              <th className="num">Materials</th>
+              <th className="num">Workers</th>
             </tr>
           </thead>
           <tbody>
             {filtered.map((job) => {
               const margin = job.actualCost > 0 ? calcMargin(job.projectedCost, job.actualCost) : null;
-              const matCost = calcMaterialsCost(job);
-              const labCost = calcLaborCost(job, initialWorkers);
+              // These are derived but unused currently — kept for future cost-column toggles.
+              void calcMaterialsCost(job);
+              void calcLaborCost(job, initialWorkers);
               return (
                 <tr key={job.id}>
                   <td>
-                    <Link href={`/jobs/${job.id}`} style={{ color: "#1B4F72", fontWeight: 600, textDecoration: "none" }}>
+                    <Link href={`/jobs/${job.id}`} className="link">
                       {job.name}
                     </Link>
                   </td>
                   <td><span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span></td>
                   <td><span className={`tag ${job.stage.toLowerCase()}`}>{job.stage}</span></td>
-                  <td>{formatCurrency(job.projectedCost)}</td>
-                  <td>{job.actualCost > 0 ? formatCurrency(job.actualCost) : "—"}</td>
-                  <td>
+                  <td className="num">{formatCurrency(job.projectedCost)}</td>
+                  <td className="num">{job.actualCost > 0 ? formatCurrency(job.actualCost) : <span style={{ color: "var(--text-dim)" }}>—</span>}</td>
+                  <td className="num">
                     {margin !== null ? (
-                      <span style={{ color: margin >= 10 ? "#27AE60" : margin >= 0 ? "#E67E22" : "#E74C3C", fontWeight: 600 }}>
+                      <span className={margin >= 10 ? "val-up" : margin >= 0 ? "val-flat" : "val-down"} style={{ fontWeight: 600 }}>
                         {margin.toFixed(1)}%
                       </span>
-                    ) : "—"}
+                    ) : <span style={{ color: "var(--text-dim)" }}>—</span>}
                   </td>
-                  <td style={{ color: "#7F8C8D" }}>{job.materials.length > 0 ? `${job.materials.length} items` : "—"}</td>
-                  <td style={{ color: "#7F8C8D" }}>{job.workers.length > 0 ? `${job.workers.length}` : "—"}</td>
+                  <td className="num" style={{ color: "var(--text-secondary)" }}>
+                    {job.materials.length > 0 ? job.materials.length : <span style={{ color: "var(--text-dim)" }}>—</span>}
+                  </td>
+                  <td className="num" style={{ color: "var(--text-secondary)" }}>
+                    {job.workers.length > 0 ? job.workers.length : <span style={{ color: "var(--text-dim)" }}>—</span>}
+                  </td>
                 </tr>
               );
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={8} style={{ textAlign: "center", padding: 40, color: "#7F8C8D" }}>
-                  No jobs match your filters.
+                <td colSpan={8} className="empty-col" style={{ padding: 48 }}>
+                  No jobs match your filters
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
-    </div>
+    </>
   );
 }
