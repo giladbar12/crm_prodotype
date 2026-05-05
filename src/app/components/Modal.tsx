@@ -15,7 +15,7 @@ export default function Modal({ title, children, onClose }: ModalProps) {
             ✕
           </button>
         </div>
-        {children}
+        <div className="modal-body">{children}</div>
       </div>
     </div>
   );

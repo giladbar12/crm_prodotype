@@ -2,14 +2,29 @@
 import { useState } from "react";
 import Link from "next/link";
 import PageHeader from "../components/PageHeader";
-import { initialJobs, initialWorkers, formatCurrency, calcMargin, calcLaborCost, calcMaterialsCost } from "@/data/store";
+import Modal from "../components/Modal";
+import NewJobForm from "../components/NewJobForm";
+import Toast from "../components/Toast";
+import { initialJobs, formatCurrency, calcMargin } from "@/data/store";
 import type { Job, JobType, JobStage } from "@/data/store";
 
 export default function AllJobsPage() {
-  const [jobs] = useState<Job[]>(initialJobs);
+  const [jobs, setJobs] = useState<Job[]>(initialJobs);
   const [filterType, setFilterType] = useState<JobType | "All">("All");
   const [filterStage, setFilterStage] = useState<JobStage | "All">("All");
   const [search, setSearch] = useState("");
+  const [showNewJobModal, setShowNewJobModal] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const handleCreateJob = (newJob: Job) => {
+    setJobs((prev) => [...prev, newJob]);
+    setToast(
+      newJob.stage === "Bid"
+        ? `New bid logged — ${newJob.name}`
+        : `${newJob.name} added — ${newJob.stage}`,
+    );
+    setShowNewJobModal(false);
+  };
 
   const filtered = jobs.filter((j) => {
     if (filterType !== "All" && j.type !== filterType) return false;
@@ -31,6 +46,11 @@ export default function AllJobsPage() {
           { k: "Visible", v: `${String(filtered.length).padStart(2, "0")} / ${String(jobs.length).padStart(2, "0")}` },
           { k: "Scale",   v: "1:1" },
         ]}
+        action={
+          <button className="btn btn-primary" onClick={() => setShowNewJobModal(true)}>
+            + New Job
+          </button>
+        }
       />
 
       {/* Filters */}
@@ -70,21 +90,22 @@ export default function AllJobsPage() {
           <thead>
             <tr>
               <th>Job Name</th>
+              <th>Client</th>
               <th>Type</th>
               <th>Stage</th>
-              <th className="num">Projected</th>
+              <th className="num">Bid Size</th>
+              <th className="num">Est Cost</th>
               <th className="num">Actual</th>
               <th className="num">Margin</th>
               <th className="num">Materials</th>
-              <th className="num">Workers</th>
+              <th className="num">Crew</th>
             </tr>
           </thead>
           <tbody>
             {filtered.map((job) => {
-              const margin = job.actualCost > 0 ? calcMargin(job.projectedCost, job.actualCost) : null;
-              // These are derived but unused currently — kept for future cost-column toggles.
-              void calcMaterialsCost(job);
-              void calcLaborCost(job, initialWorkers);
+              // Live margin: prefer bid-vs-actual once costs are booked, otherwise show
+              // the partner's stated marginPercent so bids without actuals still display.
+              const liveMargin = job.actualCost > 0 ? calcMargin(job.bidSize, job.actualCost) : job.marginPercent;
               return (
                 <tr key={job.id}>
                   <td>
@@ -92,29 +113,31 @@ export default function AllJobsPage() {
                       {job.name}
                     </Link>
                   </td>
+                  <td style={{ color: "var(--text-secondary)" }}>
+                    {job.constructionCompany || <span style={{ color: "var(--text-dim)" }}>—</span>}
+                  </td>
                   <td><span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span></td>
                   <td><span className={`tag ${job.stage.toLowerCase()}`}>{job.stage}</span></td>
-                  <td className="num">{formatCurrency(job.projectedCost)}</td>
+                  <td className="num">{formatCurrency(job.bidSize)}</td>
+                  <td className="num">{formatCurrency(job.estimatedTotalCost)}</td>
                   <td className="num">{job.actualCost > 0 ? formatCurrency(job.actualCost) : <span style={{ color: "var(--text-dim)" }}>—</span>}</td>
                   <td className="num">
-                    {margin !== null ? (
-                      <span className={margin >= 10 ? "val-up" : margin >= 0 ? "val-flat" : "val-down"} style={{ fontWeight: 600 }}>
-                        {margin.toFixed(1)}%
-                      </span>
-                    ) : <span style={{ color: "var(--text-dim)" }}>—</span>}
+                    <span className={liveMargin >= 10 ? "val-up" : liveMargin >= 0 ? "val-flat" : "val-down"} style={{ fontWeight: 600 }}>
+                      {liveMargin.toFixed(1)}%
+                    </span>
                   </td>
                   <td className="num" style={{ color: "var(--text-secondary)" }}>
                     {job.materials.length > 0 ? job.materials.length : <span style={{ color: "var(--text-dim)" }}>—</span>}
                   </td>
                   <td className="num" style={{ color: "var(--text-secondary)" }}>
-                    {job.workers.length > 0 ? job.workers.length : <span style={{ color: "var(--text-dim)" }}>—</span>}
+                    {job.laborLines.length > 0 ? job.laborLines.length : <span style={{ color: "var(--text-dim)" }}>—</span>}
                   </td>
                 </tr>
               );
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={8} className="empty-col" style={{ padding: 48 }}>
+                <td colSpan={10} className="empty-col" style={{ padding: 48 }}>
                   No jobs match your filters
                 </td>
               </tr>
@@ -122,6 +145,18 @@ export default function AllJobsPage() {
           </tbody>
         </table>
       </div>
+
+      {/* ═════════════ NEW JOB MODAL ═════════════ */}
+      {showNewJobModal && (
+        <Modal title="New Job" onClose={() => setShowNewJobModal(false)}>
+          <NewJobForm
+            onCreate={handleCreateJob}
+            onCancel={() => setShowNewJobModal(false)}
+          />
+        </Modal>
+      )}
+
+      {toast && <Toast message={toast} onClose={() => setToast(null)} />}
     </>
   );
 }

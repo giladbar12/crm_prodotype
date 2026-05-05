@@ -33,14 +33,15 @@ export default function Reports() {
   const revenueByType = initialJobs.reduce(
     (acc, job) => {
       const existing = acc.find((item) => item.type === job.type);
-      if (existing) existing.revenue += job.projectedCost;
-      else acc.push({ type: job.type, revenue: job.projectedCost });
+      if (existing) existing.revenue += job.bidSize;
+      else acc.push({ type: job.type, revenue: job.bidSize });
       return acc;
     },
     [] as Array<{ type: string; revenue: number }>
   );
 
-  const totalRevenue = completedJobs.reduce((sum, j) => sum + j.projectedCost, 0);
+  // Revenue side uses bidSize (what the customer pays). Expenses are booked actuals.
+  const totalRevenue = completedJobs.reduce((sum, j) => sum + j.bidSize, 0);
   const totalExpenses = completedJobs.reduce((sum, j) => sum + j.actualCost, 0);
   const netProfit = totalRevenue - totalExpenses;
 
@@ -51,10 +52,10 @@ export default function Reports() {
       id: job.id,
       name: job.name,
       type: job.type,
-      revenue: job.projectedCost,
+      revenue: job.bidSize,
       expenses: job.actualCost,
-      profit: job.projectedCost - job.actualCost,
-      margin: job.projectedCost > 0 ? ((job.projectedCost - job.actualCost) / job.projectedCost) * 100 : 0,
+      profit: job.bidSize - job.actualCost,
+      margin: job.bidSize > 0 ? ((job.bidSize - job.actualCost) / job.bidSize) * 100 : 0,
     }))
     .sort((a, b) => b.profit - a.profit);
 

@@ -739,10 +739,13 @@ select.input {
 .modal {
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
-  padding: 32px;
+  padding: 0;                /* padding moved to .modal-head / .modal-body so the body can scroll */
   width: 90%;
   max-width: 520px;
+  max-height: min(90vh, 880px);
   position: relative;
+  display: flex;
+  flex-direction: column;
   animation: modalIn 0.26s var(--ease-out);
 }
 .modal::before,
@@ -767,9 +770,30 @@ select.input {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24px;
-  padding-bottom: 14px;
+  margin: 0;
+  padding: 24px 32px 14px;
   border-bottom: 1px solid var(--border-hairline);
+  flex: 0 0 auto;
+}
+.modal-body {
+  padding: 18px 32px 0;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  display: flex;             /* let inner form stretch to fill so the action row can stick */
+  flex-direction: column;
+}
+.modal-body > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.modal-body > form > :last-child {
+  margin-top: auto;          /* push the action row to the bottom of the scroll area */
+  position: sticky;
+  bottom: 0;
+  padding: 16px 0 24px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-hairline);
 }
 .modal-head h2 {
   font-family: var(--font-mono), ui-monospace, monospace;

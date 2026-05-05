@@ -5,13 +5,13 @@ import Link from "next/link";
 import Toast from "./components/Toast";
 import Modal from "./components/Modal";
 import PageHeader from "./components/PageHeader";
+import NewJobForm from "./components/NewJobForm";
 import {
   initialJobs,
   initialNotifications,
   formatCurrency,
   formatPercent,
   calcMargin,
-  generateId,
   type Job,
   type JobType,
   type Notification,
@@ -53,66 +53,61 @@ export default function Home() {
   const [jobs, setJobs] = useState<Job[]>(initialJobs);
   const [notifications] = useState<Notification[]>(initialNotifications);
   const [toast, setToast] = useState<string | null>(null);
-  const [showNewBidModal, setShowNewBidModal] = useState(false);
-  const [formData, setFormData] = useState({
-    name: "",
-    type: "Commercial" as JobType,
-    projectedCost: "",
-    estimatedWeeks: "",
-    notes: "",
-  });
+  const [showNewJobModal, setShowNewJobModal] = useState(false);
 
   // ── Derived data ──
   const bids = jobs.filter((j) => j.stage === "Bid");
   const activeJobs = jobs.filter((j) => j.stage === "Active");
   const completed = jobs.filter((j) => j.stage === "Completed");
-  const totalByStage = (list: Job[]) => list.reduce((s, j) => s + j.projectedCost, 0);
+
+  /** Roll-up totals per stage column — both revenue (bidSize) and internal cost. */
+  const sumBidSize = (list: Job[]) => list.reduce((s, j) => s + j.bidSize, 0);
+  const sumEstCost = (list: Job[]) => list.reduce((s, j) => s + j.estimatedTotalCost, 0);
 
   // ── Pipeline handlers ──
   const handleAcceptBid = useCallback((id: string, name: string) => {
-    setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, stage: "Active" as const, startDate: new Date().toISOString().split("T")[0] } : j)));
+    setJobs((prev) =>
+      prev.map((j) =>
+        j.id === id
+          ? { ...j, stage: "Active" as const, startDate: new Date().toISOString().split("T")[0] }
+          : j,
+      ),
+    );
     setToast(`${name} moved to Active`);
   }, []);
 
   const handleMarkComplete = useCallback((id: string, name: string) => {
-    setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, stage: "Completed" as const, completedAt: new Date().toISOString().split("T")[0] } : j)));
+    setJobs((prev) =>
+      prev.map((j) =>
+        j.id === id
+          ? { ...j, stage: "Completed" as const, completedAt: new Date().toISOString().split("T")[0] }
+          : j,
+      ),
+    );
     setToast(`${name} complete — notification logged`);
   }, []);
 
-  const handleCreateBid = (e: React.FormEvent) => {
-    e.preventDefault();
-    const newJob: Job = {
-      id: generateId(),
-      name: formData.name,
-      type: formData.type,
-      stage: "Bid",
-      projectedCost: parseFloat(formData.projectedCost) || 0,
-      actualCost: 0,
-      estimatedWeeks: parseInt(formData.estimatedWeeks) || 0,
-      startDate: "",
-      workers: [],
-      materials: [],
-      files: [],
-      notes: formData.notes,
-      contact: {},
-      createdAt: new Date().toISOString().split("T")[0],
-    };
+  const handleCreateJob = (newJob: Job) => {
     setJobs((prev) => [...prev, newJob]);
-    setToast(`New bid logged — ${formData.name}`);
-    setShowNewBidModal(false);
-    setFormData({ name: "", type: "Commercial", projectedCost: "", estimatedWeeks: "", notes: "" });
+    setToast(
+      newJob.stage === "Bid"
+        ? `New bid logged — ${newJob.name}`
+        : `${newJob.name} added — ${newJob.stage}`,
+    );
+    setShowNewJobModal(false);
   };
 
   // ── Dashboard data ──
-  const projectedTotal = [...activeJobs, ...bids].reduce((s, j) => s + j.projectedCost, 0);
-  const actualTotal = activeJobs.reduce((s, j) => s + j.actualCost, 0);
+  // Projected revenue uses bidSize (top-line revenue), not estimatedTotalCost.
+  const projectedRevenue = [...activeJobs, ...bids].reduce((s, j) => s + j.bidSize, 0);
+  const actualCostsToDate = activeJobs.reduce((s, j) => s + j.actualCost, 0);
   const avgMargin = activeJobs.length > 0
-    ? activeJobs.reduce((s, j) => s + calcMargin(j.projectedCost, j.actualCost), 0) / activeJobs.length
+    ? activeJobs.reduce((s, j) => s + calcMargin(j.bidSize, j.actualCost), 0) / activeJobs.length
     : 0;
 
   const revenueByType = (["Commercial", "Insurance", "Residential"] as JobType[]).map((type) => ({
     type,
-    revenue: jobs.filter((j) => j.type === type).reduce((s, j) => s + j.projectedCost, 0),
+    revenue: jobs.filter((j) => j.type === type).reduce((s, j) => s + j.bidSize, 0),
   }));
 
   const latestNotifications = [...notifications]
@@ -134,11 +129,6 @@ export default function Home() {
           { k: "Stage", v: `${activeJobs.length} ACT · ${bids.length} BID` },
           { k: "Scale", v: "1:1" },
         ]}
-        action={
-          <button className="btn btn-primary" onClick={() => setShowNewBidModal(true)}>
-            + New Bid
-          </button>
-        }
       />
 
       {/* Tabs */}
@@ -151,6 +141,13 @@ export default function Home() {
         </button>
       </div>
 
+      {/* Primary CTA — anchored under the Pipeline tab so it's the obvious next click. */}
+      <div style={{ display: "flex", justifyContent: "flex-start", marginBottom: 18 }}>
+        <button className="btn btn-primary" onClick={() => setShowNewJobModal(true)}>
+          + New Job
+        </button>
+      </div>
+
       {/* ═════════════ PIPELINE ═════════════ */}
       {tab === "pipeline" && (
         <div className="pipeline-grid reveal">
@@ -158,7 +155,8 @@ export default function Home() {
             kind="bids"
             title="Open Bids"
             count={bids.length}
-            total={totalByStage(bids)}
+            totalBid={sumBidSize(bids)}
+            totalCost={sumEstCost(bids)}
           >
             {bids.map((job) => (
               <Link key={job.id} href={`/jobs/${job.id}`}>
@@ -166,12 +164,22 @@ export default function Home() {
                   <span className="reticle-tr" /><span className="reticle-bl" />
                   <span className="job-id">SHEET {job.id.toUpperCase()}</span>
                   <div className="job-name">{job.name}</div>
+                  {job.constructionCompany && (
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
+                      {job.constructionCompany}
+                    </div>
+                  )}
                   <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
                     <span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span>
                     <span className="stamp stamp-rev">Pending Rev</span>
                   </div>
                   <div className="job-row">
-                    <span className="job-cost">{formatCurrency(job.projectedCost)}</span>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span className="job-cost">{formatCurrency(job.bidSize)}</span>
+                      <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
+                        EST COST {formatCurrency(job.estimatedTotalCost)} · {job.marginPercent.toFixed(1)}%
+                      </span>
+                    </div>
                     <button
                       className="btn btn-success btn-sm"
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleAcceptBid(job.id, job.name); }}
@@ -189,7 +197,8 @@ export default function Home() {
             kind="active"
             title="Active Jobs"
             count={activeJobs.length}
-            total={totalByStage(activeJobs)}
+            totalBid={sumBidSize(activeJobs)}
+            totalCost={sumEstCost(activeJobs)}
           >
             {activeJobs.map((job) => (
               <Link key={job.id} href={`/jobs/${job.id}`}>
@@ -197,12 +206,22 @@ export default function Home() {
                   <span className="reticle-tr" /><span className="reticle-bl" />
                   <span className="job-id">SHEET {job.id.toUpperCase()}</span>
                   <div className="job-name">{job.name}</div>
+                  {job.constructionCompany && (
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
+                      {job.constructionCompany}
+                    </div>
+                  )}
                   <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
                     <span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span>
                     <span className="stamp stamp-info">Issued</span>
                   </div>
                   <div className="job-row">
-                    <span className="job-cost">{formatCurrency(job.projectedCost)}</span>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span className="job-cost">{formatCurrency(job.bidSize)}</span>
+                      <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
+                        ACTUAL {formatCurrency(job.actualCost)}
+                      </span>
+                    </div>
                     <button
                       className="btn btn-ghost btn-sm"
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleMarkComplete(job.id, job.name); }}
@@ -220,7 +239,8 @@ export default function Home() {
             kind="completed"
             title="Completed"
             count={completed.length}
-            total={totalByStage(completed)}
+            totalBid={sumBidSize(completed)}
+            totalCost={sumEstCost(completed)}
           >
             {completed.map((job) => (
               <Link key={job.id} href={`/jobs/${job.id}`}>
@@ -228,11 +248,16 @@ export default function Home() {
                   <span className="reticle-tr" /><span className="reticle-bl" />
                   <span className="job-id">SHEET {job.id.toUpperCase()}</span>
                   <div className="job-name">{job.name}</div>
+                  {job.constructionCompany && (
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
+                      {job.constructionCompany}
+                    </div>
+                  )}
                   <div style={{ display: "flex", gap: 6, marginBottom: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span>
                     <span className="stamp stamp-ok">Approved</span>
                   </div>
-                  <div className="job-cost">{formatCurrency(job.projectedCost)}</div>
+                  <div className="job-cost">{formatCurrency(job.bidSize)}</div>
                 </div>
               </Link>
             ))}
@@ -252,11 +277,11 @@ export default function Home() {
                   Portfolio · Projected Revenue
                 </div>
                 <div className="hero-numeric">
-                  {formatCurrency(projectedTotal)}
+                  {formatCurrency(projectedRevenue)}
                   <span className="unit">USD</span>
                 </div>
                 <div className="fig-caption" style={{ marginTop: 14 }}>
-                  <span className="amber">FIG 01 —</span> Active + Bids, total projected value across the active sheet set.
+                  <span className="amber">FIG 01 —</span> Active + Bids, total bid value across the active sheet set.
                 </div>
               </div>
               <div style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap" }}>
@@ -285,12 +310,12 @@ export default function Home() {
             </div>
             <div className="stat">
               <span className="stat-label">Projected Revenue</span>
-              <span className="stat-value" style={{ fontSize: 20 }}>{formatCurrency(projectedTotal)}</span>
+              <span className="stat-value" style={{ fontSize: 20 }}>{formatCurrency(projectedRevenue)}</span>
               <div className="stat-meta">ACTIVE + BIDS</div>
             </div>
             <div className="stat">
               <span className="stat-label">Actual Costs</span>
-              <span className="stat-value" style={{ fontSize: 20 }}>{formatCurrency(actualTotal)}</span>
+              <span className="stat-value" style={{ fontSize: 20 }}>{formatCurrency(actualCostsToDate)}</span>
               <div className="stat-meta">BOOKED TO DATE</div>
             </div>
             <div className="stat">
@@ -305,7 +330,7 @@ export default function Home() {
             <div className="surface">
               <div className="section-head" style={{ margin: "0 0 20px", paddingBottom: 12 }}>
                 <h2>Revenue by Type</h2>
-                <span className="section-hint">USD · PROJECTED</span>
+                <span className="section-hint">USD · BID VALUE</span>
               </div>
               <ResponsiveContainer width="100%" height={260}>
                 <BarChart data={revenueByType} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
@@ -368,27 +393,29 @@ export default function Home() {
                 <tr>
                   <th>Name</th>
                   <th>Type</th>
-                  <th className="num">Projected</th>
+                  <th className="num">Bid Size</th>
+                  <th className="num">Est Cost</th>
                   <th className="num">Actual</th>
                   <th className="num">Margin</th>
-                  <th className="num">Workers</th>
+                  <th className="num">Crew</th>
                 </tr>
               </thead>
               <tbody>
                 {activeJobs.map((j) => {
-                  const m = calcMargin(j.projectedCost, j.actualCost);
+                  const m = calcMargin(j.bidSize, j.actualCost);
                   return (
                     <tr key={j.id}>
                       <td><Link href={`/jobs/${j.id}`} className="link">{j.name}</Link></td>
                       <td><span className={`tag ${j.type.toLowerCase()}`}>{j.type}</span></td>
-                      <td className="num">{formatCurrency(j.projectedCost)}</td>
+                      <td className="num">{formatCurrency(j.bidSize)}</td>
+                      <td className="num">{formatCurrency(j.estimatedTotalCost)}</td>
                       <td className="num">{formatCurrency(j.actualCost)}</td>
                       <td className="num">
                         <span className={m >= 10 ? "val-up" : m >= 0 ? "val-flat" : "val-down"} style={{ fontWeight: 600 }}>
                           {formatPercent(m)}
                         </span>
                       </td>
-                      <td className="num">{j.workers.length}</td>
+                      <td className="num">{j.laborLines.length}</td>
                     </tr>
                   );
                 })}
@@ -398,48 +425,13 @@ export default function Home() {
         </div>
       )}
 
-      {/* ═════════════ MODAL ═════════════ */}
-      {showNewBidModal && (
-        <Modal title="New Bid" onClose={() => setShowNewBidModal(false)}>
-          <form onSubmit={handleCreateBid}>
-            <div style={{ marginBottom: 18 }}>
-              <label className="label">Job Name</label>
-              <input
-                className="input"
-                type="text"
-                value={formData.name}
-                onChange={(e) => setFormData((p) => ({ ...p, name: e.target.value }))}
-                required
-                placeholder="e.g., Smith Residence Renovation"
-              />
-            </div>
-            <div style={{ marginBottom: 18 }}>
-              <label className="label">Job Type</label>
-              <select className="input" value={formData.type} onChange={(e) => setFormData((p) => ({ ...p, type: e.target.value as JobType }))}>
-                <option value="Commercial">Commercial</option>
-                <option value="Insurance">Insurance</option>
-                <option value="Residential">Residential</option>
-              </select>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 18 }}>
-              <div>
-                <label className="label">Projected Cost ($)</label>
-                <input className="input" type="number" value={formData.projectedCost} onChange={(e) => setFormData((p) => ({ ...p, projectedCost: e.target.value }))} required placeholder="0" />
-              </div>
-              <div>
-                <label className="label">Weeks</label>
-                <input className="input" type="number" value={formData.estimatedWeeks} onChange={(e) => setFormData((p) => ({ ...p, estimatedWeeks: e.target.value }))} required placeholder="0" />
-              </div>
-            </div>
-            <div style={{ marginBottom: 24 }}>
-              <label className="label">Notes</label>
-              <textarea className="input" value={formData.notes} onChange={(e) => setFormData((p) => ({ ...p, notes: e.target.value }))} placeholder="Additional details..." rows={3} />
-            </div>
-            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-              <button type="button" className="btn btn-ghost" onClick={() => setShowNewBidModal(false)}>Cancel</button>
-              <button type="submit" className="btn btn-primary">Create Bid</button>
-            </div>
-          </form>
+      {/* ═════════════ NEW JOB MODAL ═════════════ */}
+      {showNewJobModal && (
+        <Modal title="New Job" onClose={() => setShowNewJobModal(false)}>
+          <NewJobForm
+            onCreate={handleCreateJob}
+            onCancel={() => setShowNewJobModal(false)}
+          />
         </Modal>
       )}
 
@@ -460,13 +452,15 @@ function PipelineCol({
   kind,
   title,
   count,
-  total,
+  totalBid,
+  totalCost,
   children,
 }: {
   kind: "bids" | "active" | "completed";
   title: string;
   count: number;
-  total: number;
+  totalBid: number;
+  totalCost: number;
   children: React.ReactNode;
 }) {
   return (
@@ -476,7 +470,12 @@ function PipelineCol({
           {title}
           <span className="col-count">[{String(count).padStart(2, "0")}]</span>
         </div>
-        <span className="col-total">{formatCurrency(total)}</span>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
+          <span className="col-total">{formatCurrency(totalBid)}</span>
+          <span style={{ fontSize: 9, fontFamily: "var(--font-mono)", letterSpacing: 1.5, color: "var(--text-muted)", textTransform: "uppercase" }}>
+            EST {formatCurrency(totalCost)}
+          </span>
+        </div>
       </div>
       <div className="col-sheet">
         <span>SHEET <span className="amber">{SHEET_CODES[kind]}</span></span>
