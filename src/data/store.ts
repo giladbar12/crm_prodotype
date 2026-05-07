@@ -7,6 +7,15 @@ export interface Worker {
   id: string;
   name: string;
   hourlyRate: number; // reference rate, used on the Crew roster — not for cost calc
+  /**
+   * ISO date (YYYY-MM-DD) when the worker was archived. Undefined means active.
+   *
+   * Archive is a soft delete: the row stays in storage so labor lines on past
+   * jobs continue to render the worker's name, and pay history (which is real
+   * money paid out) is preserved. The flag is used at the call site to filter
+   * who's offered in "+ Add Worker" dropdowns on new / active jobs.
+   */
+  archivedAt?: string;
 }
 
 /**
@@ -81,6 +90,11 @@ export interface Job {
   files: JobFile[];              // Includes blueprint PDFs (TODO: wire real storage)
   notes: string;
   createdAt: string;
+  /**
+   * ISO date (YYYY-MM-DD) when the job was archived. Undefined means active.
+   * Mirrors Worker.archivedAt — soft delete so historical data is preserved.
+   */
+  archivedAt?: string;
 
   // TODO[calendar]: add `googleCalendarEventId?: string` once Google Calendar
   // OAuth + sync is implemented. Will let us push job start/end into the partners'

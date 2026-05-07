@@ -2,7 +2,9 @@
 import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { initialJobs, searchJobs } from "@/data/store";
+import { searchJobs } from "@/data/store";
+import type { Job } from "@/data/store";
+import { logoutAction } from "@/server/actions/auth";
 
 // ── Nav glyphs ─────────────────────────────────────────────────────────
 // Minimal 1.4-stroke line glyphs — drafting aesthetic, no emoji.
@@ -83,13 +85,15 @@ const nav = [
   { href: "/reports", label: "Reports", Glyph: GlyphReports, idx: "A.04" },
 ];
 
-export default function Sidebar() {
+interface Props { jobs: Job[]; userEmail: string }
+
+export default function Sidebar({ jobs, userEmail }: Props) {
   const pathname = usePathname();
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [showResults, setShowResults] = useState(false);
 
-  const results = search.trim() ? searchJobs(initialJobs, search).slice(0, 6) : [];
+  const results = search.trim() ? searchJobs(jobs, search).slice(0, 6) : [];
 
   // Current date in drawing-set format (DD-MMM-YY), for the foot stamp.
   const today = new Date();
@@ -105,15 +109,13 @@ export default function Sidebar() {
         <span className="tag">BLUEPRINT · MVP</span>
       </div>
 
-      {/* Project meta strip — mimics a drawing's title-block metadata row */}
+      {/* User strip — replaces the project meta block */}
       <div className="sidebar-project-meta">
-        <div>
-          <div className="k">Project</div>
-          <div className="v amber">PRO-0042</div>
-        </div>
-        <div>
-          <div className="k">Rev</div>
-          <div className="v">A</div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="k">User</div>
+          <div className="v" style={{ fontSize: 11, letterSpacing: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {userEmail}
+          </div>
         </div>
       </div>
 
@@ -160,6 +162,13 @@ export default function Sidebar() {
           );
         })}
       </nav>
+
+      {/* Sign out */}
+      <div className="sidebar-signout-wrap">
+        <form action={logoutAction}>
+          <button type="submit" className="btn btn-rust" style={{ display: "flex", justifyContent: "center", width: "100%" }}>Sign out</button>
+        </form>
+      </div>
 
       {/* Foot — north arrow + scale bar + rev stamp, like a real title block */}
       <div className="sidebar-foot">
