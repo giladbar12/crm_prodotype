@@ -2,6 +2,8 @@ import "./globals.css";
 import type { Metadata } from "next";
 import { IBM_Plex_Sans, IBM_Plex_Mono, Instrument_Serif } from "next/font/google";
 import Sidebar from "./components/Sidebar";
+import { getSession } from "@/server/auth";
+import { listJobs } from "@/server/actions/jobs";
 
 const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
@@ -33,7 +35,9 @@ export const metadata: Metadata = {
   description: "Job & bid management system for commercial construction.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const session = await getSession();
+  const jobs    = session ? await listJobs() : [];
   return (
     <html
       lang="en"
@@ -41,7 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <body>
         <div className="app-shell">
-          <Sidebar />
+          {session && <Sidebar jobs={jobs} userEmail={session.email} />}
           <main className="app-main">{children}</main>
         </div>
       </body>

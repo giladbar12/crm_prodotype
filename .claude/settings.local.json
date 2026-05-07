@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rtk git *)",
+      "mcp__headroom__headroom_retrieve",
+      "Bash(rtk grep *)",
+      "Bash(xargs grep *)",
+      "Bash(rtk wc *)",
+      "Bash(rtk tsc *)",
+      "Bash(rtk ls *)",
+      "Bash(rtk find *)"
+    ]
+  }
+}
