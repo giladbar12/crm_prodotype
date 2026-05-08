@@ -11,6 +11,32 @@ When a code sample uses a concept that hasn't been introduced yet, look for a "*
 
 ---
 
+> **Current status — updated 2026-05-07**
+>
+> **Phases 0–9 are fully complete.** The entire server architecture described below is already in place and running. The app is backed by the in-memory repository; all client pages are server components + client component pairs; every mutation goes through a server action with Zod validation and `requireSession()`.
+>
+> **What remains before `BACKEND=supabase` works:**
+> 1. Implement the Supabase repo methods (all throw `NOT_IMPLEMENTED` today)
+> 2. Swap `getSession()` in `auth.ts` for the real Supabase server client
+> 3. Write and apply the SQL migration (`supabase/migrations/0001_init.sql`)
+> 4. Thread `session.userId` → `owner_id` in `createJob` / `createWorker`
+> 5. Fill in `.env.local` with real Supabase URL + keys
+>
+> **Deferred until after Supabase MVP:**
+> - Google Calendar sync (stub in place, `TODO[google-calendar]`)
+> - Reports year-range filter
+> - Notifications mark-read click handler
+> - `createNotification()` wired into `markComplete`
+>
+> **New features added after this plan was written** (reflected in the updated SQL schema in Phase 10):
+> - `payRate` / `payType` ("hourly" or "daily") on workers and labor lines
+> - Bid archive with reason note + optional "Trash" label
+> - PDF file upload (base64 data URLs, blob-URL viewer); needs Supabase Storage swap
+> - Completed jobs lock materials/labor editing; actual cost shown in pipeline
+> - Stage transitions accessible from the per-job detail page
+
+---
+
 ## Table of contents
 
 1. What we're doing and why
@@ -170,12 +196,36 @@ Skim now, return as needed.
 
 ## 4. Where we are today vs. where we're going
 
-### 4.1 Today
+### 4.1 Today (as of 2026-05-07 — Phases 0–9 complete)
 
-- All data is `src/data/store.ts` — three big in-memory arrays (`initialJobs`, `initialWorkers`, `initialNotifications`) imported directly into client components.
-- Mutations live in `useState` inside each page. Refresh the browser → state is reset to the seed.
-- There is no `app/api`, no server actions, no auth, no validation, no file storage, no calendar integration.
-- Three external integrations are flagged in source comments already: **Supabase DB**, **Supabase Storage** (for blueprint PDFs), and **Google Calendar**. We'll treat all three the same way: keep them behind small interfaces, stub them now, fill in later.
+The full architecture below has been implemented. The app runs on the in-memory backend.
+
+**Data model** (`src/data/store.ts`):
+- `Job` — full pipeline lifecycle (Bid → Active → Completed), bid archive with reason + label, contacts, materials, labor lines, PDF files, start/end/completedAt dates, notes
+- `Worker` — name, `payRate` ($/hr or $/day), `payType` ("hourly" | "daily"), soft-archive
+- `LaborLine` — `workerId`, `payRate`, `payType`, `estimatedHours`, `actualHours` (hours or days depending on payType)
+- `Material` — name, qty, unit cost, status (Needed/Ordered/Delivered) with dates
+- `JobFile` — name, uploadedAt, base64 data URL (temporary; moves to Supabase Storage path)
+
+**Server layer** (`src/server/`):
+- `schemas/` — Zod validators for all write operations
+- `repos/types.ts` — `JobRepo`, `WorkerRepo`, `NotificationRepo` interfaces
+- `repos/*.memory.ts` — active in-memory implementations backed by a `globalThis` singleton
+- `repos/*.supabase.ts` — stubs that throw `NOT_IMPLEMENTED`; interfaces are satisfied
+- `repos/index.ts` — `BACKEND` env-var switch (memory ↔ supabase)
+- `actions/jobs.ts` — all job CRUD, pipeline transitions, per-section saves, archive/restore, file add/remove, worker assignment
+- `actions/workers.ts` — create, rate update (forward + retroactive), archive/restore
+- `actions/notifications.ts` — list, mark-read
+- `auth.ts` — stub `getSession()` / `requireSession()` with `TODO[supabase-auth]`
+- `storage.ts` — stub `uploadJobFile()` with `TODO[supabase-storage]`
+- `calendar.ts` — stub `pushJobToCalendar()` with `TODO[google-calendar]`
+
+**Client pages** (all split into server component + client component):
+- `app/page.tsx` + `HomeClient.tsx` — pipeline board, new-job modal, accept/complete buttons
+- `app/jobs/page.tsx` + `AllJobsClient.tsx` — jobs table with stage/type filters, archive modal
+- `app/jobs/[id]/page.tsx` + `JobDetailClient.tsx` — per-section edit/save/cancel, stage transitions, file upload/view
+- `app/workers/page.tsx` + `WorkersClient.tsx` — crew roster, worker detail popup, hourly/daily assignment
+- `app/reports/page.tsx` + `ReportsClient.tsx` — P&L dashboard
 
 ### 4.2 Target architecture
 
@@ -1528,97 +1578,116 @@ Sketch the SQL that defines our database schema. We're not running it yet — Su
 Create `supabase/migrations/0001_init.sql`:
 
 ```sql
--- Initial schema for the CRM. Apply via `supabase db push` once the
--- project is created.
+-- Initial schema for the CRM. Apply via `supabase db push` once the project is created.
+-- Column names follow snake_case; TypeScript models use camelCase — the Supabase repo
+-- layer maps between them.
 
+-- ── Enum types ──────────────────────────────────────────────────────────────
+create type job_type        as enum ('Commercial', 'Insurance', 'Residential');
+create type job_stage       as enum ('Bid', 'Active', 'Completed');
+create type material_status as enum ('Needed', 'Ordered', 'Delivered');
+create type pay_type        as enum ('hourly', 'daily');
+
+-- ── Workers ─────────────────────────────────────────────────────────────────
 create table public.workers (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references auth.users(id) on delete cascade,
-  name text not null,
-  hourly_rate numeric(10,2) not null,
-  archived_at timestamptz,            -- soft delete; null = active
-  created_at timestamptz not null default now()
+  id          uuid        primary key default gen_random_uuid(),
+  owner_id    uuid        not null references auth.users(id) on delete cascade,
+  name        text        not null,
+  pay_rate    numeric(10,2) not null,                -- $/hr or $/day depending on pay_type
+  pay_type    pay_type    not null default 'hourly',
+  archived_at timestamptz,                           -- null = active (soft delete)
+  created_at  timestamptz not null default now()
 );
--- Helpful index when the active-workers dropdown queries the table:
+-- Index used by the active-workers dropdown:
 -- create index workers_active_idx on public.workers (owner_id) where archived_at is null;
 
-create type job_type        as enum ('Commercial','Insurance','Residential');
-create type job_stage       as enum ('Bid','Active','Completed');
-create type material_status as enum ('Needed','Ordered','Delivered');
-
+-- ── Jobs ─────────────────────────────────────────────────────────────────────
 create table public.jobs (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references auth.users(id) on delete cascade,
-  name text not null,
-  type job_type not null,
-  stage job_stage not null default 'Bid',
-  construction_company text,
-  location text,
-  bid_size numeric(12,2) not null default 0,
-  estimated_total_cost numeric(12,2) not null default 0,
-  margin_percent numeric(6,2) not null default 0,
-  actual_cost numeric(12,2) not null default 0,
-  estimated_weeks int not null default 0,
-  start_date date,
-  end_date date,
-  completed_at date,
-  notes text default '',
-  google_calendar_event_id text,
-  created_at timestamptz not null default now()
+  id                        uuid        primary key default gen_random_uuid(),
+  owner_id                  uuid        not null references auth.users(id) on delete cascade,
+  name                      text        not null,
+  type                      job_type    not null,
+  stage                     job_stage   not null default 'Bid',
+  construction_company      text        not null default '',
+  location                  text        not null default '',
+  bid_size                  numeric(12,2) not null default 0,
+  estimated_total_cost      numeric(12,2) not null default 0,
+  margin_percent            numeric(6,2)  not null default 0,
+  actual_cost               numeric(12,2) not null default 0,
+  estimated_weeks           int           not null default 0,
+  start_date                date,
+  end_date                  date,
+  completed_at              date,
+  archived_at               date,         -- null = not archived; only Bid-stage jobs are archived
+  archive_reason            text,         -- required when archived_at is set
+  archive_label             text check (archive_label in ('trash')),  -- null = real lost bid
+  notes                     text          not null default '',
+  google_calendar_event_id  text,         -- TODO[google-calendar]
+  created_at                timestamptz   not null default now()
 );
 
+-- ── Job contacts ─────────────────────────────────────────────────────────────
 create table public.job_contacts (
-  id uuid primary key default gen_random_uuid(),
-  job_id uuid not null references public.jobs(id) on delete cascade,
-  position int not null,           -- preserves the order the user typed them in
-  name text, role text, phone text, email text,
-  company text, address text, notes text
+  id       uuid primary key default gen_random_uuid(),
+  job_id   uuid not null references public.jobs(id) on delete cascade,
+  position int  not null,   -- preserves insertion order
+  name     text, role    text, phone   text,
+  email    text, company text, address text, notes text
 );
 
+-- ── Materials ────────────────────────────────────────────────────────────────
 create table public.job_materials (
-  id uuid primary key default gen_random_uuid(),
-  job_id uuid not null references public.jobs(id) on delete cascade,
-  name text not null,
-  quantity numeric(12,2) not null default 1,
-  unit_cost numeric(12,2) not null default 0,
-  status material_status not null default 'Needed',
-  ordered_at date,
+  id           uuid            primary key default gen_random_uuid(),
+  job_id       uuid            not null references public.jobs(id) on delete cascade,
+  name         text            not null,
+  quantity     numeric(12,2)   not null default 1,
+  unit_cost    numeric(12,2)   not null default 0,
+  status       material_status not null default 'Needed',
+  ordered_at   date,
   delivered_at date
 );
 
+-- ── Labor lines ──────────────────────────────────────────────────────────────
 create table public.job_labor_lines (
-  id uuid primary key default gen_random_uuid(),
-  job_id uuid not null references public.jobs(id) on delete cascade,
-  worker_id uuid not null references public.workers(id) on delete restrict,
-  hourly_rate numeric(10,2) not null,
-  estimated_hours numeric(10,2) not null default 0,
-  actual_hours numeric(10,2) not null default 0,
+  id               uuid      primary key default gen_random_uuid(),
+  job_id           uuid      not null references public.jobs(id) on delete cascade,
+  worker_id        uuid      not null references public.workers(id) on delete restrict,
+  pay_rate         numeric(10,2) not null,  -- snapshotted at assignment; not joined from workers
+  pay_type         pay_type  not null default 'hourly',
+  estimated_hours  numeric(10,2) not null default 0,  -- units: hours OR days, per pay_type
+  actual_hours     numeric(10,2) not null default 0,
   unique (job_id, worker_id)
 );
 
+-- ── Files ────────────────────────────────────────────────────────────────────
+-- Currently the app stores PDFs as base64 data URLs in memory. When Supabase
+-- Storage is wired, the upload action should:
+--   1. Upload the bytes to bucket "job-files" at path `{job_id}/{id}-{filename}`.
+--   2. Store the storage_path here (NOT the raw base64).
+--   3. Generate signed URLs at read time via createSignedUrl().
+-- The client-facing JobFile.url field will become a signed URL instead of base64.
 create table public.job_files (
-  id uuid primary key default gen_random_uuid(),
-  job_id uuid not null references public.jobs(id) on delete cascade,
-  name text not null,
-  kind text not null default 'Blueprint',
-  storage_path text not null,
-  uploaded_at timestamptz not null default now()
+  id           uuid        primary key default gen_random_uuid(),
+  job_id       uuid        not null references public.jobs(id) on delete cascade,
+  name         text        not null,
+  storage_path text        not null,  -- e.g. "j-abc123/floor-plan.pdf"
+  uploaded_at  timestamptz not null default now()
 );
 
+-- ── Notifications ────────────────────────────────────────────────────────────
 create table public.notifications (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references auth.users(id) on delete cascade,
-  job_id uuid references public.jobs(id) on delete cascade,
-  message text not null,
-  type text not null check (type in ('info','success','warning')),
-  read boolean not null default false,
+  id         uuid    primary key default gen_random_uuid(),
+  owner_id   uuid    not null references auth.users(id) on delete cascade,
+  job_id     uuid    references public.jobs(id) on delete cascade,
+  message    text    not null,
+  type       text    not null check (type in ('info', 'success', 'warning')),
+  read       boolean not null default false,
   created_at timestamptz not null default now()
 );
 
--- Row Level Security: every table is owner-scoped.
--- These policies are evaluated by Postgres on every query. Even if a
--- malicious client called the database directly with their access token,
--- they would only see rows where owner_id = their user id.
+-- ── Row Level Security ───────────────────────────────────────────────────────
+-- All tables are owner-scoped. Default-deny: without a matching policy,
+-- no rows are visible to anyone.
 alter table public.workers          enable row level security;
 alter table public.jobs             enable row level security;
 alter table public.job_contacts     enable row level security;
@@ -1633,15 +1702,31 @@ create policy workers_owner on public.workers
 create policy jobs_owner on public.jobs
   using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 
--- Child tables key off the parent's owner.
+-- Child tables inherit access through the parent job's owner.
+-- Repeat this pattern for all child tables:
 create policy contacts_via_job on public.job_contacts
-  using (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
+  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
   with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
--- Repeat the same shape for job_materials / job_labor_lines / job_files.
 
--- Storage bucket
--- TODO[supabase-storage]: create private bucket "blueprints" with policies that
--- allow read/write only on rows where the path starts with the user's job id.
+create policy materials_via_job on public.job_materials
+  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
+  with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
+
+create policy labor_via_job on public.job_labor_lines
+  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
+  with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
+
+create policy files_via_job on public.job_files
+  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
+  with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
+
+create policy notifications_owner on public.notifications
+  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+
+-- ── Storage bucket ───────────────────────────────────────────────────────────
+-- TODO[supabase-storage]: create private bucket "job-files".
+-- Bucket policy: allow read/write only for paths starting with a job_id
+-- owned by the current user. Storage is private — never expose public URLs.
 ```
 
 ### Glossary for this section
@@ -1763,35 +1848,70 @@ If both pass the same suite, the swap is safe.
 
 ## 17. Switching to Supabase: the final checklist
 
-When you're ready to make Supabase real, this is the entire surface to fill in. Grep for `TODO[supabase` and `TODO[google-calendar`.
+> **Status (2026-05-07):** The five items marked 🔴 are hard blockers — the app will not work with `BACKEND=supabase` until all five are done. Everything else is polish or can be deferred post-launch.
 
-| Marker                  | File                                               | What to do                                                                       |
-| ----------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `TODO[supabase]`        | `src/server/repos/jobs.supabase.ts`                | Replace each `throw NOT_IMPLEMENTED` with the real query (10 methods)            |
-| `TODO[supabase]`        | `src/server/repos/workers.supabase.ts`             | Same — workers table CRUD                                                        |
-| `TODO[supabase]`        | `src/server/repos/notifications.supabase.ts`       | Same — notifications                                                             |
-| `TODO[supabase]`        | `.env.local`                                       | Set `BACKEND=supabase` and fill in the URL / key values                          |
-| `TODO[supabase-auth]`   | `src/server/auth.ts`                               | Swap stub `getSession` for `createServerClient(...).auth.getUser()`              |
-| `TODO[supabase-auth]`   | `src/server/auth.ts` (`requireSession`)            | Redirect to `/login` instead of throwing                                         |
-| `TODO[supabase-auth]`   | (new) `src/app/login/page.tsx`                     | Build the login page when the time comes                                         |
-| `TODO[supabase-storage]`| `src/server/storage.ts` (`uploadJobFile`)          | Upload to private bucket, persist storage path on `job_files`                    |
-| `TODO[supabase-storage]`| `src/server/storage.ts` (`getJobFileUrl`)          | `createSignedUrl` for downloads                                                  |
-| `TODO[supabase]`        | `supabase/migrations/0001_init.sql`                | Run `supabase db push`                                                           |
-| `TODO[google-calendar]` | `src/server/calendar.ts` (`pushJobToCalendar`)     | OAuth handshake + Calendar API call + persist `google_calendar_event_id`        |
+### 🔴 Hard blockers
 
-Concrete order I'd recommend on the day you flip the switch:
+| # | File | What to do |
+|---|------|------------|
+| 1 | `src/server/repos/jobs.supabase.ts` | Replace all 10 `throw NOT_IMPLEMENTED` with real Supabase queries (see SQL schema in Phase 10 for column names) |
+| 2 | `src/server/repos/workers.supabase.ts` | Same — 5 methods (list, get, create, update, archive/unarchive via `archived_at`) |
+| 3 | `src/server/repos/notifications.supabase.ts` | Same — 3 methods |
+| 4 | `src/server/auth.ts` | Swap stub `getSession()` for real `createServerClient(...).auth.getUser()`; add `owner_id` to session; redirect to `/login` from `requireSession()` |
+| 5 | `src/server/actions/jobs.ts` + `workers.ts` | Pass `session.userId` as `owner_id` when calling `repo.create()` — the `owner_id NOT NULL` column will reject rows without it |
 
-1. Create the Supabase project on supabase.com. Copy the URL and the anon + service role keys into `.env.local`.
-2. `supabase db push` to apply the migration. Verify in the dashboard that the tables exist with RLS enabled.
-3. `npm install @supabase/ssr @supabase/supabase-js`.
-4. Fill in `src/server/auth.ts` — replace the stub with the real Supabase server client. Build the `/login` page (a Supabase magic-link login is ~30 lines of code).
-5. Fill in `src/server/repos/jobs.supabase.ts`. Run the contract test against it (`npm test`). Iterate until green.
-6. Fill in workers and notifications repos.
-7. Set `BACKEND=supabase` in `.env.local`. Restart the dev server.
-8. Click through the app. Anything that breaks points to a missing repo method or a schema mismatch.
-9. Wire up Supabase Storage and Calendar at your leisure — they're independent of the swap.
+**Plus before any of the above will have data:**
 
-Everything outside that list works the day you finish Phase 11.
+| # | Action |
+|---|--------|
+| 6 | Create the Supabase project at supabase.com, copy URL + keys into `.env.local`, set `BACKEND=supabase` |
+| 7 | Run `supabase db push` with the migration from Phase 10 |
+| 8 | `npm install @supabase/ssr @supabase/supabase-js` |
+| 9 | Build `/login` page (Supabase magic-link is ~30 lines) |
+
+### Recommended go-live order
+
+1. Fill in `.env.local`, run the migration, install packages.
+2. Wire auth (`src/server/auth.ts`) + build the login page. Verify `requireSession()` returns a real user.
+3. Implement `jobs.supabase.ts` — start with `list` + `get` + `create` + `update`. Run the contract test suite (`npm test`) after each method. Add `owner_id` to `createJob`.
+4. Implement `workers.supabase.ts` and `notifications.supabase.ts`.
+5. Set `BACKEND=supabase`. Restart the dev server. Click through the full app.
+6. Wire Supabase Storage for PDF files (see below) — independent of the CRUD swap.
+
+### After launch — deferred items
+
+| Marker | File | What to do |
+|--------|------|------------|
+| `TODO[supabase-storage]` | `src/server/storage.ts` | Upload PDF bytes to private bucket `"job-files"` at `{jobId}/{id}-{filename}`; store `storage_path` in `job_files` row; generate signed URLs at read time. Currently files are base64 data URLs — the `JobFile.url` field holds them. When Storage is wired, `url` becomes a signed URL instead. |
+| `TODO[google-calendar]`  | `src/server/calendar.ts` | OAuth handshake + Calendar API call + persist `google_calendar_event_id` on the job |
+| —                         | `src/app/reports/` | Year-range filter on the P&L view |
+| —                         | `src/app/layout.tsx` | Notifications mark-read click handler |
+| —                         | `src/server/actions/jobs.ts` (`markComplete`) | Call `createNotification()` when a job is completed |
+
+### Column name mapping (TypeScript → SQL)
+
+The Supabase repo must translate between camelCase TypeScript fields and snake_case Postgres columns. Key ones that are non-obvious:
+
+| TypeScript | SQL column |
+|------------|------------|
+| `payRate` | `pay_rate` |
+| `payType` | `pay_type` |
+| `estimatedHours` | `estimated_hours` |
+| `actualHours` | `actual_hours` |
+| `constructionCompany` | `construction_company` |
+| `bidSize` | `bid_size` |
+| `estimatedTotalCost` | `estimated_total_cost` |
+| `marginPercent` | `margin_percent` |
+| `actualCost` | `actual_cost` |
+| `estimatedWeeks` | `estimated_weeks` |
+| `startDate` | `start_date` |
+| `endDate` | `end_date` |
+| `completedAt` | `completed_at` |
+| `archivedAt` | `archived_at` |
+| `archiveReason` | `archive_reason` |
+| `archiveLabel` | `archive_label` |
+| `createdAt` | `created_at` |
+| `googleCalendarEventId` | `google_calendar_event_id` |
 
 ---
 

@@ -88,8 +88,8 @@ async function main() {
   assertEq(after.estimatedHours, before.estimatedHours + ADD_EST, "estHours");
   assertEq(after.actualHours, before.actualHours + ADD_ACT, "actHours");
   // Pay deltas use the line's snapshotted hourly rate.
-  const estPayDelta = ADD_EST * line.hourlyRate;
-  const actPayDelta = ADD_ACT * line.hourlyRate;
+  const estPayDelta = ADD_EST * line.payRate;
+  const actPayDelta = ADD_ACT * line.payRate;
   assertEq(after.estimatedPay, before.estimatedPay + estPayDelta, "estPay");
   assertEq(after.actualPay, before.actualPay + actPayDelta, "actPay");
 

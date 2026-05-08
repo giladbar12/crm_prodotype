@@ -14,6 +14,13 @@ export const JobStageSchema = z.enum(["Bid", "Active", "Completed"]);
  * `laborLines: []`, `materials: []`, `files: []` — those aren't part of the
  * input contract.
  */
+const JobFileInputSchema = z.object({
+  id:          z.string(),
+  name:        z.string(),
+  uploadedAt:  z.string(),
+  url:         z.string().optional(),
+});
+
 export const NewJobSchema = z.object({
   name:                z.string().min(1),
   type:                JobTypeSchema,
@@ -30,6 +37,7 @@ export const NewJobSchema = z.object({
   completedAt:         z.string().optional(),
   notes:               z.string().default(""),
   contacts:            z.array(ContactSchema).default([]),
+  files:               z.array(JobFileInputSchema).default([]),
 });
 export type NewJobInput = z.infer<typeof NewJobSchema>;
 

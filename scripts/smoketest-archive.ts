@@ -63,7 +63,7 @@ async function main() {
   assert(
     w1LineAfter!.estimatedHours === w1LineBefore!.estimatedHours &&
       w1LineAfter!.actualHours === w1LineBefore!.actualHours &&
-      w1LineAfter!.hourlyRate === w1LineBefore!.hourlyRate,
+      w1LineAfter!.payRate === w1LineBefore!.payRate,
     "labor line numbers must match pre-archive snapshot",
   );
 

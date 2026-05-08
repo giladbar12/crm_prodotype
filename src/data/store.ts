@@ -3,10 +3,13 @@ export type JobType = "Commercial" | "Insurance" | "Residential";
 export type JobStage = "Bid" | "Active" | "Completed";
 export type MaterialStatus = "Needed" | "Ordered" | "Delivered";
 
+export type PayType = "hourly" | "daily";
+
 export interface Worker {
   id: string;
   name: string;
-  hourlyRate: number; // reference rate, used on the Crew roster — not for cost calc
+  payRate: number; // reference rate, used on the Crew roster — not for cost calc
+  payType?: PayType;  // defaults to "hourly" when absent (backwards-compat with seed data)
   /**
    * ISO date (YYYY-MM-DD) when the worker was archived. Undefined means active.
    *
@@ -21,8 +24,8 @@ export interface Worker {
 /**
  * Per-worker labor cost on a specific job.
  * Cost is derived from hours × rate — the partner enters hours and a rate per line,
- * and the UI shows the resulting pay. The hourlyRate is snapshotted onto the line so
- * a later change to Worker.hourlyRate doesn't retroactively shift historical jobs,
+ * and the UI shows the resulting pay. The payRate is snapshotted onto the line so
+ * a later change to Worker.payRate doesn't retroactively shift historical jobs,
  * and so partners can override the rate per job (overtime, specialty, prevailing wage).
  *
  * Note: The display format is still under review — partner asked to verify with the
@@ -31,9 +34,10 @@ export interface Worker {
  */
 export interface LaborLine {
   workerId: string;
-  hourlyRate: number;       // snapshot of rate on this line; editable
-  estimatedHours: number;
-  actualHours: number;       // 0 until logged
+  payRate: number;        // snapshot of rate on this line; editable ($/hr or $/day depending on payType)
+  payType?: PayType;         // snapshotted from the worker at assignment; "hourly" when absent
+  estimatedHours: number;    // units: hours when payType=hourly, days when payType=daily
+  actualHours: number;       // 0 until logged; same unit as estimatedHours
 }
 
 export interface Material {
@@ -50,9 +54,8 @@ export interface JobFile {
   id: string;
   name: string;
   uploadedAt: string;
-  // TODO[backend]: add `kind: "Blueprint" | "Photo" | "Doc"` and `url: string`
-  // once Supabase Storage (or chosen file backend) is wired up. Today these are
-  // metadata-only stubs; no actual file is stored.
+  /** Base64 data URL for the in-memory backend; will become a Supabase Storage URL once wired. */
+  url?: string;
 }
 
 export interface Contact {
@@ -93,8 +96,13 @@ export interface Job {
   /**
    * ISO date (YYYY-MM-DD) when the job was archived. Undefined means active.
    * Mirrors Worker.archivedAt — soft delete so historical data is preserved.
+   * Only Bid-stage jobs can be archived; Active and Completed jobs persist permanently.
    */
   archivedAt?: string;
+  /** Required note recorded when a bid is archived — explains why it was not accepted. */
+  archiveReason?: string;
+  /** "trash" = low-quality lead, deliberately dismissed. Undefined = a real lost bid worth auditing. */
+  archiveLabel?: "trash";
 
   // TODO[calendar]: add `googleCalendarEventId?: string` once Google Calendar
   // OAuth + sync is implemented. Will let us push job start/end into the partners'
@@ -112,12 +120,12 @@ export interface Notification {
 
 // ── Initial Workers ──
 export const initialWorkers: Worker[] = [
-  { id: "w1", name: "Mike Torres",   hourlyRate: 45 },
-  { id: "w2", name: "Sarah Chen",    hourlyRate: 52 },
-  { id: "w3", name: "JD Ramirez",    hourlyRate: 38 },
-  { id: "w4", name: "Lisa Park",     hourlyRate: 48 },
-  { id: "w5", name: "Carlos Mendez", hourlyRate: 42 },
-  { id: "w6", name: "Amy Johnson",   hourlyRate: 55 },
+  { id: "w1", name: "Mike Torres",   payRate: 45 },
+  { id: "w2", name: "Sarah Chen",    payRate: 52 },
+  { id: "w3", name: "JD Ramirez",    payRate: 38 },
+  { id: "w4", name: "Lisa Park",     payRate: 48 },
+  { id: "w5", name: "Carlos Mendez", payRate: 42 },
+  { id: "w6", name: "Amy Johnson",   payRate: 55 },
 ];
 
 // ── Initial Jobs ──
@@ -142,9 +150,9 @@ export const initialJobs: Job[] = [
     startDate: "2026-01-15",
     endDate: "2026-04-10",
     laborLines: [
-      { workerId: "w1", hourlyRate: 45, estimatedHours: 320, actualHours: 293 },
-      { workerId: "w2", hourlyRate: 52, estimatedHours: 280, actualHours: 265 },
-      { workerId: "w3", hourlyRate: 38, estimatedHours: 200, actualHours: 187 },
+      { workerId: "w1", payRate: 45, estimatedHours: 320, actualHours: 293 },
+      { workerId: "w2", payRate: 52, estimatedHours: 280, actualHours: 265 },
+      { workerId: "w3", payRate: 38, estimatedHours: 200, actualHours: 187 },
     ],
     materials: [
       { id: "m1", name: "Lumber (2x4)",            quantity: 240,  unitCost: 3.50,  status: "Delivered", orderedAt: "2026-01-20", deliveredAt: "2026-01-28" },
@@ -179,8 +187,8 @@ export const initialJobs: Job[] = [
     startDate: "2026-02-20",
     endDate: "2026-04-03",
     laborLines: [
-      { workerId: "w3", hourlyRate: 38, estimatedHours: 120, actualHours: 111 },
-      { workerId: "w5", hourlyRate: 42, estimatedHours: 95,  actualHours: 90  },
+      { workerId: "w3", payRate: 38, estimatedHours: 120, actualHours: 111 },
+      { workerId: "w5", payRate: 42, estimatedHours: 95,  actualHours: 90  },
     ],
     materials: [
       { id: "m6", name: "Granite Countertops",   quantity: 1,  unitCost: 4800, status: "Delivered", orderedAt: "2026-02-10", deliveredAt: "2026-03-01" },
@@ -210,9 +218,9 @@ export const initialJobs: Job[] = [
     startDate: "2026-03-01",
     endDate: "2026-04-26",
     laborLines: [
-      { workerId: "w1", hourlyRate: 45, estimatedHours: 160, actualHours: 151 },
-      { workerId: "w4", hourlyRate: 48, estimatedHours: 140, actualHours: 131 },
-      { workerId: "w6", hourlyRate: 55, estimatedHours: 100, actualHours: 93  },
+      { workerId: "w1", payRate: 45, estimatedHours: 160, actualHours: 151 },
+      { workerId: "w4", payRate: 48, estimatedHours: 140, actualHours: 131 },
+      { workerId: "w6", payRate: 55, estimatedHours: 100, actualHours: 93  },
     ],
     materials: [
       { id: "m9",  name: "Industrial Dehumidifiers (rental)", quantity: 4,    unitCost: 850,  status: "Delivered", orderedAt: "2026-03-02", deliveredAt: "2026-03-03" },
@@ -311,8 +319,8 @@ export const initialJobs: Job[] = [
     endDate: "2025-12-15",
     completedAt: "2025-12-15",
     laborLines: [
-      { workerId: "w3", hourlyRate: 38, estimatedHours: 180, actualHours: 171 },
-      { workerId: "w5", hourlyRate: 42, estimatedHours: 160, actualHours: 152 },
+      { workerId: "w3", payRate: 38, estimatedHours: 180, actualHours: 171 },
+      { workerId: "w5", payRate: 42, estimatedHours: 160, actualHours: 152 },
     ],
     materials: [
       { id: "m12", name: "Plumbing Fixtures",     quantity: 1,   unitCost: 3200, status: "Delivered", orderedAt: "2025-11-05", deliveredAt: "2025-11-12" },
@@ -342,10 +350,10 @@ export const initialJobs: Job[] = [
     endDate: "2025-11-10",
     completedAt: "2025-11-10",
     laborLines: [
-      { workerId: "w1", hourlyRate: 45, estimatedHours: 400, actualHours: 427 },
-      { workerId: "w2", hourlyRate: 52, estimatedHours: 350, actualHours: 375 },
-      { workerId: "w4", hourlyRate: 48, estimatedHours: 300, actualHours: 315 },
-      { workerId: "w6", hourlyRate: 55, estimatedHours: 250, actualHours: 264 },
+      { workerId: "w1", payRate: 45, estimatedHours: 400, actualHours: 427 },
+      { workerId: "w2", payRate: 52, estimatedHours: 350, actualHours: 375 },
+      { workerId: "w4", payRate: 48, estimatedHours: 300, actualHours: 315 },
+      { workerId: "w6", payRate: 55, estimatedHours: 250, actualHours: 264 },
     ],
     materials: [
       { id: "m14", name: "Structural Steel",   quantity: 40,  unitCost: 450, status: "Delivered", orderedAt: "2025-09-05", deliveredAt: "2025-09-20" },
@@ -374,7 +382,7 @@ export const initialJobs: Job[] = [
     endDate: "2025-12-20",
     completedAt: "2025-12-20",
     laborLines: [
-      { workerId: "w5", hourlyRate: 42, estimatedHours: 100, actualHours: 95 },
+      { workerId: "w5", payRate: 42, estimatedHours: 100, actualHours: 95 },
     ],
     materials: [
       { id: "m16", name: "Paint (5 gal)",       quantity: 8,   unitCost: 45,   status: "Delivered", orderedAt: "2025-11-28", deliveredAt: "2025-12-02" },
@@ -402,15 +410,15 @@ export function getWorkerById(workers: Worker[], id: string): Worker | undefined
 
 // ── Per-line pay derivations ──
 export function calcLineEstimatedPay(line: LaborLine): number {
-  return line.hourlyRate * line.estimatedHours;
+  return line.payRate * line.estimatedHours;
 }
 
 export function calcLineActualPay(line: LaborLine): number {
-  return line.hourlyRate * line.actualHours;
+  return line.payRate * line.actualHours;
 }
 
 /**
- * Total labor cost for a job. Uses actual pay (hourlyRate × actualHours) when actualHours
+ * Total labor cost for a job. Uses actual pay (payRate × actualHours) when actualHours
  * have been logged, falls back to the estimated pay otherwise. Useful for "current best
  * estimate" of a job's true labor cost regardless of completion stage.
  */
@@ -469,6 +477,16 @@ export function formatCurrency(n: number): string {
 
 export function formatPercent(n: number): string {
   return `${n >= 0 ? "+" : ""}${n.toFixed(1)}%`;
+}
+
+/** Returns "/hr" or "/day" — use for rate labels and column suffixes. */
+export function payTypeLabel(payType?: PayType): string {
+  return payType === "daily" ? "/day" : "/hr";
+}
+
+/** Returns "days" or "hrs" — use for quantity column labels. */
+export function payUnitLabel(payType?: PayType): string {
+  return payType === "daily" ? "days" : "hrs";
 }
 
 export function generateId(): string {

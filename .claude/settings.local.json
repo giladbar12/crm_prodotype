@@ -8,7 +8,10 @@
       "Bash(rtk wc *)",
       "Bash(rtk tsc *)",
       "Bash(rtk ls *)",
-      "Bash(rtk find *)"
+      "Bash(rtk find *)",
+      "Bash(rtk read *)",
+      "Bash(echo \"EXIT:$?\")",
+      "Bash(node -e \"console.log\\(require\\('./node_modules/next/package.json'\\).version\\)\")"
     ]
   }
 }
