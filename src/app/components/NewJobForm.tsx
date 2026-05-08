@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   calcMargin,
   generateId,
   type Job,
   type JobType,
   type JobStage,
+  type JobFile,
   type Contact,
 } from "@/data/store";
 
@@ -76,6 +77,34 @@ export default function NewJobForm({
   submitLabel = "Create Job",
 }: Props) {
   const [formData, setFormData] = useState<FormState>({ ...empty, stage: defaultStage });
+  const [pendingFiles, setPendingFiles] = useState<JobFile[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = Array.from(e.target.files ?? []);
+    if (selected.length === 0) return;
+    setFileError(null);
+    const today = new Date().toISOString().split("T")[0];
+    selected.forEach((file) => {
+      if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+        setFileError("Only PDF files are accepted");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        setPendingFiles((prev) => [
+          ...prev,
+          { id: generateId(), name: file.name, uploadedAt: today, url: reader.result as string },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    // Reset input so the same file can be re-added if removed
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const removeFile = (id: string) => setPendingFiles((prev) => prev.filter((f) => f.id !== id));
 
   const isActiveOrCompleted = formData.stage === "Active" || formData.stage === "Completed";
   const isCompleted = formData.stage === "Completed";
@@ -154,7 +183,7 @@ export default function NewJobForm({
       completedAt: isCompleted ? (resolvedEnd ?? today) : undefined,
       laborLines: [],
       materials: [],
-      files: [],
+      files: pendingFiles,
       notes: formData.notes,
       createdAt: today,
     };
@@ -420,10 +449,76 @@ export default function NewJobForm({
         />
       </div>
 
-      {/* TODO[blueprint]: Once Supabase Storage is wired, add a PDF upload field here
-          so the partner can attach the blueprint while filing the bid. */}
-      {/* TODO[calendar]: When Google Calendar OAuth is connected, expose a "Push to
-          shared calendar" toggle that creates an event on bid acceptance. */}
+      {/* ── Documents ── */}
+      <div className="label-caps" style={{ color: "var(--text-muted)", marginBottom: 10 }}>
+        Documents{" "}
+        <span style={{ textTransform: "none", letterSpacing: 0, color: "var(--text-dim)", fontSize: 11 }}>
+          · PDF only
+        </span>
+      </div>
+
+      {/* File list */}
+      {pendingFiles.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          {pendingFiles.map((f) => (
+            <div
+              key={f.id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "8px 12px",
+                border: "1px solid var(--border-hairline)",
+                marginBottom: 6,
+              }}
+            >
+              <span style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 10,
+                color: "var(--amber)",
+                letterSpacing: "0.15em",
+                flexShrink: 0,
+              }}>
+                [PDF]
+              </span>
+              <span style={{ flex: 1, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {f.name}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => removeFile(f.id)}
+                style={{ flexShrink: 0 }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {fileError && (
+        <div style={{ color: "var(--danger)", fontSize: 12, marginBottom: 8 }}>{fileError}</div>
+      )}
+
+      <div style={{ marginBottom: 18 }}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,application/pdf"
+          multiple
+          style={{ display: "none" }}
+          onChange={handleFileChange}
+        />
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => fileInputRef.current?.click()}
+          style={{ width: "100%", justifyContent: "center", borderStyle: "dashed" }}
+        >
+          + Attach PDF{pendingFiles.length > 0 ? " (add more)" : ""}
+        </button>
+      </div>
 
       {/* The CSS rule `.modal-body > form > :last-child` makes this row stick to the
           bottom of the scroll viewport, so it's always reachable even on short screens. */}

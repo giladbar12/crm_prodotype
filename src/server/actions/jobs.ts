@@ -1,10 +1,10 @@
-"use server";
+﻿"use server";
 
 /**
  * Server actions for jobs.
  *
- * Pattern in each action: requireSession → parse input via zod → call the
- * repo → revalidate every page that displays a touched field → return the
+ * Pattern in each action: requireSession â†’ parse input via zod â†’ call the
+ * repo â†’ revalidate every page that displays a touched field â†’ return the
  * updated record.
  *
  * Cross-page invalidation matters because Next.js caches server-component
@@ -24,7 +24,9 @@ import {
   JobLaborPatch,
 } from "@/server/schemas";
 
-/* ── Reads ───────────────────────────────────────────────────────────────── */
+import type { JobFile } from "@/data/store";
+
+/* â”€â”€ Reads â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 export async function listJobs() {
   await requireSession();
@@ -36,7 +38,7 @@ export async function getJob(id: string) {
   return jobsRepo.get(id);
 }
 
-/* ── Create / pipeline transitions ───────────────────────────────────────── */
+/* â”€â”€ Create / pipeline transitions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 export async function createJob(input: unknown) {
   await requireSession();
@@ -63,13 +65,12 @@ export async function acceptBid(id: string) {
   return job;
 }
 
-export async function archiveJob(id: string) {
+export async function archiveJob(id: string, reason: string, label?: "trash") {
   await requireSession();
-  const job = await jobsRepo.archive(id);
+  const job = await jobsRepo.archive(id, reason, label);
   revalidatePath("/");
   revalidatePath("/jobs");
   revalidatePath("/jobs/[id]", "page");
-  revalidatePath("/reports");
   return job;
 }
 
@@ -79,7 +80,6 @@ export async function unarchiveJob(id: string) {
   revalidatePath("/");
   revalidatePath("/jobs");
   revalidatePath("/jobs/[id]", "page");
-  revalidatePath("/reports");
   return job;
 }
 
@@ -118,7 +118,7 @@ export async function revertToActive(id: string) {
   return job;
 }
 
-/* ── Per-section saves (one per SectionId in JobDetailClient) ────────────── */
+/* â”€â”€ Per-section saves (one per SectionId in JobDetailClient) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 export async function updateJobBasics(id: string, patch: unknown) {
   await requireSession();
@@ -170,7 +170,7 @@ export async function setJobLaborLines(id: string, lines: unknown) {
   await requireSession();
   const data = JobLaborPatch.parse(lines);
   const job = await jobsRepo.setLaborLines(id, data);
-  // Worker stats on /workers are derived entirely from job.laborLines —
+  // Worker stats on /workers are derived entirely from job.laborLines â€”
   // without this revalidate, the cards/tables on /workers go stale.
   // Crew counts also surface in the all-jobs table and home active-jobs table.
   revalidatePath("/");
@@ -180,14 +180,15 @@ export async function setJobLaborLines(id: string, lines: unknown) {
   return job;
 }
 
-/* ── Worker ↔ Job assignment mutations ───────────────────────────────────── */
+/* â”€â”€ Worker â†” Job assignment mutations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 export async function assignWorkerToJob(
   jobId: string,
   workerId: string,
-  hourlyRate: number,
+  payRate: number,
   estimatedHours = 0,
   actualHours = 0,
+  payType: "hourly" | "daily" = "hourly",
 ) {
   await requireSession();
   const job = await jobsRepo.get(jobId);
@@ -195,7 +196,7 @@ export async function assignWorkerToJob(
   if (job.laborLines.some((l) => l.workerId === workerId)) throw new Error("Worker is already assigned to this job");
   const updated = await jobsRepo.setLaborLines(jobId, [
     ...job.laborLines,
-    { workerId, hourlyRate, estimatedHours, actualHours },
+    { workerId, payRate, payType, estimatedHours, actualHours },
   ]);
   revalidatePath("/");
   revalidatePath("/jobs");
@@ -218,11 +219,11 @@ export async function removeWorkerFromJob(jobId: string, workerId: string) {
   return updated;
 }
 
-export async function updateWorkerJobRate(jobId: string, workerId: string, hourlyRate: number) {
+export async function updateWorkerJobRate(jobId: string, workerId: string, payRate: number) {
   await requireSession();
   const job = await jobsRepo.get(jobId);
   if (!job) throw new Error("Job not found");
-  const updated = await jobsRepo.setLaborLines(jobId, job.laborLines.map((l) => l.workerId === workerId ? { ...l, hourlyRate } : l));
+  const updated = await jobsRepo.setLaborLines(jobId, job.laborLines.map((l) => l.workerId === workerId ? { ...l, payRate } : l));
   revalidatePath("/");
   revalidatePath("/jobs");
   revalidatePath("/jobs/[id]", "page");
@@ -234,7 +235,7 @@ export async function updateWorkerJobRate(jobId: string, workerId: string, hourl
 export async function updateWorkerJobLine(
   jobId: string,
   workerId: string,
-  patch: { hourlyRate: number; estimatedHours: number; actualHours: number },
+  patch: { payRate: number; estimatedHours: number; actualHours: number; payType?: "hourly" | "daily" },
 ) {
   await requireSession();
   const job = await jobsRepo.get(jobId);
@@ -249,4 +250,18 @@ export async function updateWorkerJobLine(
   revalidatePath("/workers");
   revalidatePath("/reports");
   return updated;
+}
+
+export async function addJobFile(jobId: string, file: import('@/data/store').JobFile) {
+  await requireSession();
+  const job = await jobsRepo.addFile(jobId, file);
+  revalidatePath("/jobs/[id]", "page");
+  return job;
+}
+
+export async function removeJobFile(jobId: string, fileId: string) {
+  await requireSession();
+  const job = await jobsRepo.removeFile(jobId, fileId);
+  revalidatePath("/jobs/[id]", "page");
+  return job;
 }

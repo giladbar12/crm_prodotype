@@ -29,12 +29,10 @@ export const memoryJobRepo: JobRepo = {
       // accidentally overwritten by the input.
       ...input,
       id: generateId(),
-      // Defensive copies of array inputs (the input is already validated, but
-      // this protects against the caller mutating the source array later).
       contacts:   [...input.contacts],
       laborLines: [],
       materials:  [],
-      files:      [],
+      files:      input.files ? [...input.files] : [],
       createdAt:  today(),
     };
     db.jobs.push(job);
@@ -48,12 +46,15 @@ export const memoryJobRepo: JobRepo = {
     return db.jobs[idx];
   },
 
-  async archive(id) {
-    return this.update(id, { archivedAt: today() });
+  async archive(id, reason, label?) {
+    const job = await this.get(id);
+    if (!job) throw new Error(`Job ${id} not found`);
+    if (job.stage !== "Bid") throw new Error("Only Bid-stage jobs can be archived");
+    return this.update(id, { archivedAt: today(), archiveReason: reason, archiveLabel: label });
   },
 
   async unarchive(id) {
-    return this.update(id, { archivedAt: undefined });
+    return this.update(id, { archivedAt: undefined, archiveReason: undefined, archiveLabel: undefined });
   },
 
   async setContacts(id, contacts) {

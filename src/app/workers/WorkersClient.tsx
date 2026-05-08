@@ -10,7 +10,10 @@ import {
   formatCurrency,
   calcLineEstimatedPay,
   calcLineActualPay,
+  payTypeLabel,
+  payUnitLabel,
 } from "@/data/store";
+import type { PayType } from "@/data/store";
 import type { Worker, Job } from "@/data/store";
 import { createWorker, archiveWorker, unarchiveWorker, updateWorkerRate } from "@/server/actions/workers";
 import { assignWorkerToJob, removeWorkerFromJob, updateWorkerJobLine } from "@/server/actions/jobs";
@@ -29,6 +32,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [newName, setNewName] = useState("");
   const [newRate, setNewRate] = useState<string>("");
+  const [newPayType, setNewPayType] = useState<PayType>("hourly");
 
   // Worker detail modal state
   const [viewWorker, setViewWorker] = useState<Worker | null>(null);
@@ -36,6 +40,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
   // Edit-rate modal state
   const [editRateWorker, setEditRateWorker] = useState<Worker | null>(null);
   const [editRateValue, setEditRateValue] = useState<string>("");
+  const [editPayType, setEditPayType] = useState<PayType>("hourly");
   const [rateMode, setRateMode] = useState<"forward" | "retroactive">("forward");
 
   // Roster view: "active" hides archived workers (the default), "archived"
@@ -49,9 +54,11 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
     rate: string;
     estHrs: string;
     actHrs: string;
+    payType: PayType;
   } | null>(null);
   const [assignJobId, setAssignJobId] = useState<string>("");
   const [assignRate, setAssignRate] = useState<string>("");
+  const [assignPayType, setAssignPayType] = useState<PayType>("hourly");
   const [assignEstHrs, setAssignEstHrs] = useState<string>("");
   const [assignActHrs, setAssignActHrs] = useState<string>("");
 
@@ -87,7 +94,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
 
   /**
    * Aggregate stats for one worker across all jobs.
-   * Pay totals are derived from hourlyRate × hours on each labor line.
+   * Pay totals are derived from payRate × hours on each labor line.
    *  - estimatedPay: rate × estimatedHours summed across all this worker's lines
    *  - actualPay:    rate × actualHours summed across the same lines
    *  - estimatedHours / actualHours: raw hour totals, surfaced because the partner
@@ -124,7 +131,8 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
       jobId: string;
       jobName: string;
       jobType: string;
-      hourlyRate: number;
+      payRate: number;
+      payType: PayType;
       estimatedHours: number;
       actualHours: number;
       estimatedPay: number;
@@ -140,7 +148,8 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
             jobId: job.id,
             jobName: job.name,
             jobType: job.type,
-            hourlyRate: line.hourlyRate,
+            payRate: line.payRate,
+            payType: line.payType ?? "hourly",
             estimatedHours: line.estimatedHours,
             actualHours: line.actualHours,
             estimatedPay: calcLineEstimatedPay(line),
@@ -154,7 +163,8 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
 
   const openEditRate = (worker: Worker) => {
     setEditRateWorker(worker);
-    setEditRateValue(String(worker.hourlyRate));
+    setEditRateValue(String(worker.payRate));
+    setEditPayType(worker.payType ?? "hourly");
     setRateMode("forward");
   };
 
@@ -162,11 +172,11 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
     if (!editRateWorker) return;
     const rate = parseFloat(editRateValue);
     if (!Number.isFinite(rate) || rate <= 0) {
-      setToast("Hourly rate must be a positive number");
+      setToast("Pay rate must be a positive number");
       return;
     }
     try {
-      const updated = await updateWorkerRate(editRateWorker.id, rate, rateMode === "retroactive");
+      const updated = await updateWorkerRate(editRateWorker.id, rate, rateMode === "retroactive", editPayType);
       setWorkers((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
       setEditRateWorker(null);
       setToast(
@@ -190,7 +200,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
     if (estHrs < 0) { setToast("Estimated hours can't be negative"); return; }
     if (actHrs < 0) { setToast("Actual hours can't be negative"); return; }
     try {
-      await updateWorkerJobLine(jobId, workerId, { hourlyRate: rate, estimatedHours: estHrs, actualHours: actHrs });
+      await updateWorkerJobLine(jobId, workerId, { payRate: rate, estimatedHours: estHrs, actualHours: actHrs, payType: editingJobLine!.payType });
       setEditingJobLine(null);
       router.refresh();
       setToast("Labor line updated");
@@ -215,7 +225,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
       setToast("Please select a job");
       return;
     }
-    const rate   = toNum(assignRate || String(worker.hourlyRate));
+    const rate   = toNum(assignRate || String(worker.payRate));
     const estHrs = toNum(assignEstHrs);
     const actHrs = toNum(assignActHrs);
     if (rate <= 0) {
@@ -223,7 +233,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
       return;
     }
     try {
-      await assignWorkerToJob(assignJobId, worker.id, rate, estHrs, actHrs);
+      await assignWorkerToJob(assignJobId, worker.id, rate, estHrs, actHrs, assignPayType);
       const job = jobs.find((j) => j.id === assignJobId);
       setAssignJobId("");
       setAssignRate("");
@@ -240,6 +250,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
     setViewWorker(worker);
     setAssignJobId("");
     setAssignRate("");
+    setAssignPayType(worker.payType ?? "hourly");
     setAssignEstHrs("");
     setAssignActHrs("");
     setEditingJobLine(null);
@@ -248,6 +259,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
   const openAddWorker = () => {
     setNewName("");
     setNewRate("");
+    setNewPayType("hourly");
     setShowAddModal(true);
   };
 
@@ -259,13 +271,13 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
       return;
     }
     if (!Number.isFinite(rate) || rate <= 0) {
-      setToast("Hourly rate must be a positive number");
+      setToast("Pay rate must be a positive number");
       return;
     }
     try {
       // createWorker hits the in-memory repo through the server-action layer.
       // The returned Worker is the persisted record (it has its real id).
-      const created = await createWorker({ name, hourlyRate: rate });
+      const created = await createWorker({ name, payRate: rate, payType: newPayType });
       setWorkers((prev) => [...prev, created]);
       setShowAddModal(false);
       setToast(`Added ${name} to the crew`);
@@ -336,7 +348,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
               <span className="reticle-bl" />
               <span className="w-badge">CREW / {String(idx + 1).padStart(3, "0")}</span>
               <div className="w-name">{worker.name}</div>
-              <span className="w-rate">{formatCurrency(worker.hourlyRate)}<span style={{ color: "var(--text-muted)", fontSize: 13, marginLeft: 4 }}>/hr ref</span></span>
+              <span className="w-rate">{formatCurrency(worker.payRate)}<span style={{ color: "var(--text-muted)", fontSize: 13, marginLeft: 4 }}>{payTypeLabel(worker.payType)} ref</span></span>
 
               <div className="w-stats">
                 <div>
@@ -449,11 +461,11 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                 <td style={{ fontWeight: 500 }}>{assignment.workerName}</td>
                 <td>{assignment.jobName}</td>
                 <td><span className={`tag ${assignment.jobType.toLowerCase()}`}>{assignment.jobType}</span></td>
-                <td className="num">{formatCurrency(assignment.hourlyRate)}<span style={{ color: "var(--text-dim)", marginLeft: 2 }}>/hr</span></td>
-                <td className="num">{assignment.estimatedHours}</td>
+                <td className="num">{formatCurrency(assignment.payRate)}<span style={{ color: "var(--text-dim)", marginLeft: 2 }}>{payTypeLabel(assignment.payType)}</span></td>
+                <td className="num">{assignment.estimatedHours} <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{payUnitLabel(assignment.payType)}</span></td>
                 <td className="num">
                   {assignment.actualHours > 0
-                    ? assignment.actualHours
+                    ? <>{assignment.actualHours} <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{payUnitLabel(assignment.payType)}</span></>
                     : <span style={{ color: "var(--text-dim)" }}>—</span>}
                 </td>
                 <td className="num">{formatCurrency(assignment.estimatedPay)}</td>
@@ -501,8 +513,24 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
               />
             </div>
 
+            <div style={{ marginBottom: 14 }}>
+              <label className="label">Pay Type</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                {(["hourly", "daily"] as const).map((pt) => (
+                  <button
+                    key={pt}
+                    type="button"
+                    className={`btn btn-sm ${newPayType === pt ? "btn-primary" : "btn-ghost"}`}
+                    onClick={() => setNewPayType(pt)}
+                  >
+                    {pt === "hourly" ? "Hourly" : "Daily"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div style={{ marginBottom: 18 }}>
-              <label className="label">Hourly Rate ($/hr)</label>
+              <label className="label">{newPayType === "daily" ? "Daily Rate ($/day)" : "Pay Rate ($/hr)"}</label>
               <input
                 className="input"
                 type="number"
@@ -511,7 +539,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                 min={0}
                 value={newRate}
                 onChange={(e) => setNewRate(e.target.value)}
-                placeholder="e.g., 45"
+                placeholder={newPayType === "daily" ? "e.g., 320" : "e.g., 45"}
                 required
               />
               <div style={{ color: "var(--text-dim)", fontSize: 11, marginTop: 6 }}>
@@ -540,14 +568,14 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
         const utilClass  = payRatio > 100 ? "crit" : payRatio > 70 ? "warn" : "";
 
         const assignedJobIds  = new Set(workerJobs.map((a) => a.jobId));
-        const availableJobs   = jobs.filter((j) => !j.archivedAt && !assignedJobIds.has(j.id));
+        const availableJobs   = jobs.filter((j) => !j.archivedAt && !assignedJobIds.has(j.id) && j.stage !== "Completed");
 
         return (
           <Modal title={viewWorker.name} onClose={() => setViewWorker(null)} className="modal--wide">
             {/* Rate + status badges */}
             <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 20, flexWrap: "wrap" }}>
               <span className="label-caps" style={{ color: "var(--amber)", fontSize: 12 }}>
-                {formatCurrency(viewWorker.hourlyRate)} / hr reference rate
+                {formatCurrency(viewWorker.payRate)}{payTypeLabel(viewWorker.payType)} reference rate
               </span>
               {viewWorker.archivedAt && (
                 <span className="stamp stamp-rev">Archived · {viewWorker.archivedAt}</span>
@@ -631,8 +659,8 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                     <th>Type</th>
                     <th>Stage</th>
                     <th className="num">Rate</th>
-                    <th className="num">Est Hrs</th>
-                    <th className="num">Act Hrs</th>
+                    <th className="num">Est</th>
+                    <th className="num">Act</th>
                     <th className="num">Est Pay</th>
                     <th className="num">Actual Pay</th>
                     <th>Actions</th>
@@ -643,7 +671,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                     const jobRecord  = jobs.find((j) => j.id === a.jobId);
                     const rowEditing = editingJobLine?.jobId === a.jobId;
                     // Live-calculated pay reflects any in-progress edits
-                    const dRate    = rowEditing ? (toNum(editingJobLine!.rate))    : a.hourlyRate;
+                    const dRate    = rowEditing ? (toNum(editingJobLine!.rate))    : a.payRate;
                     const dEstHrs  = rowEditing ? (toNum(editingJobLine!.estHrs))  : a.estimatedHours;
                     const dActHrs  = rowEditing ? (toNum(editingJobLine!.actHrs))  : a.actualHours;
                     const dEstPay  = dRate * dEstHrs;
@@ -669,20 +697,31 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                         {/* Rate */}
                         <td className="num">
                           {rowEditing ? (
-                            <input
-                              className="input num"
-                              type="number" min={0} step="0.5"
-                              value={editingJobLine!.rate}
-                              onChange={(e) => setEditingJobLine((p) => p ? { ...p, rate: e.target.value } : p)}
-                              style={{ width: 80, textAlign: "right" }}
-                              autoFocus
-                            />
+                            <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
+                              <input
+                                className="input num"
+                                type="number" min={0} step="0.5"
+                                value={editingJobLine!.rate}
+                                onChange={(e) => setEditingJobLine((p) => p ? { ...p, rate: e.target.value } : p)}
+                                style={{ width: 75, textAlign: "right" }}
+                                autoFocus
+                              />
+                              <select
+                                className="input"
+                                value={editingJobLine!.payType}
+                                onChange={(e) => setEditingJobLine((p) => p ? { ...p, payType: e.target.value as PayType } : p)}
+                                style={{ width: 60, padding: "4px 6px", fontSize: 11 }}
+                              >
+                                <option value="hourly">/hr</option>
+                                <option value="daily">/day</option>
+                              </select>
+                            </div>
                           ) : (
-                            <>{formatCurrency(a.hourlyRate)}<span style={{ color: "var(--text-dim)", marginLeft: 2 }}>/hr</span></>
+                            <>{formatCurrency(a.payRate)}<span style={{ color: "var(--text-dim)", marginLeft: 2 }}>{payTypeLabel(a.payType)}</span></>
                           )}
                         </td>
 
-                        {/* Est Hrs */}
+                        {/* Est */}
                         <td className="num">
                           {rowEditing ? (
                             <input
@@ -692,10 +731,12 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                               onChange={(e) => setEditingJobLine((p) => p ? { ...p, estHrs: e.target.value } : p)}
                               style={{ width: 70, textAlign: "right" }}
                             />
-                          ) : dEstHrs}
+                          ) : (
+                            <>{dEstHrs} <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{payUnitLabel(a.payType)}</span></>
+                          )}
                         </td>
 
-                        {/* Act Hrs */}
+                        {/* Act */}
                         <td className="num">
                           {rowEditing ? (
                             <input
@@ -706,7 +747,9 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                               style={{ width: 70, textAlign: "right" }}
                             />
                           ) : (
-                            dActHrs > 0 ? dActHrs : <span style={{ color: "var(--text-dim)" }}>—</span>
+                            dActHrs > 0
+                              ? <>{dActHrs} <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{payUnitLabel(a.payType)}</span></>
+                              : <span style={{ color: "var(--text-dim)" }}>—</span>
                           )}
                         </td>
 
@@ -735,16 +778,21 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                                 Cancel
                               </button>
                             </div>
+                          ) : jobRecord?.stage === "Completed" ? (
+                            <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", letterSpacing: "0.12em" }}>
+                              LOCKED
+                            </span>
                           ) : (
                             <div style={{ display: "flex", gap: 6 }}>
                               <button
                                 className="btn btn-ghost btn-sm"
                                 disabled={editingJobLine !== null}
                                 onClick={() => setEditingJobLine({
-                                  jobId: a.jobId,
-                                  rate:   String(a.hourlyRate),
-                                  estHrs: String(a.estimatedHours),
-                                  actHrs: String(a.actualHours),
+                                  jobId:    a.jobId,
+                                  rate:     String(a.payRate),
+                                  payType:  a.payType,
+                                  estHrs:   String(a.estimatedHours),
+                                  actHrs:   String(a.actualHours),
                                 })}
                               >
                                 Edit
@@ -791,7 +839,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                         value={assignJobId}
                         onChange={(e) => {
                           setAssignJobId(e.target.value);
-                          if (!assignRate) setAssignRate(String(viewWorker.hourlyRate));
+                          if (!assignRate) setAssignRate(String(viewWorker.payRate));
                         }}
                       >
                         <option value="">Select a job…</option>
@@ -800,8 +848,24 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                         ))}
                       </select>
                     </div>
+                    <div style={{ flex: "1 1 120px" }}>
+                      <label className="label">Pay Type</label>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        {(["hourly", "daily"] as const).map((pt) => (
+                          <button
+                            key={pt}
+                            type="button"
+                            className={`btn btn-sm ${assignPayType === pt ? "btn-primary" : "btn-ghost"}`}
+                            onClick={() => setAssignPayType(pt)}
+                            style={{ flex: 1 }}
+                          >
+                            {pt === "hourly" ? "Hourly" : "Daily"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <div style={{ flex: "1 1 90px" }}>
-                      <label className="label">Rate ($/hr)</label>
+                      <label className="label">Rate ({assignPayType === "daily" ? "$/day" : "$/hr"})</label>
                       <input
                         className="input"
                         type="number"
@@ -809,11 +873,11 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                         min={0}
                         value={assignRate}
                         onChange={(e) => setAssignRate(e.target.value)}
-                        placeholder={String(viewWorker.hourlyRate)}
+                        placeholder={String(viewWorker.payRate)}
                       />
                     </div>
                     <div style={{ flex: "1 1 80px" }}>
-                      <label className="label">Est Hrs</label>
+                      <label className="label">Est {assignPayType === "daily" ? "Days" : "Hrs"}</label>
                       <input
                         className="input"
                         type="number"
@@ -825,7 +889,7 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
                       />
                     </div>
                     <div style={{ flex: "1 1 80px" }}>
-                      <label className="label">Act Hrs</label>
+                      <label className="label">Act {assignPayType === "daily" ? "Days" : "Hrs"}</label>
                       <input
                         className="input"
                         type="number"
@@ -851,8 +915,24 @@ export default function WorkersClient({ initialWorkers, jobs }: Props) {
       {editRateWorker && (
         <Modal title={`Edit Rate · ${editRateWorker.name}`} onClose={() => setEditRateWorker(null)}>
           <form onSubmit={(e) => { e.preventDefault(); handleUpdateRate(); }}>
+            <div style={{ marginBottom: 14 }}>
+              <label className="label">Pay Type</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                {(["hourly", "daily"] as const).map((pt) => (
+                  <button
+                    key={pt}
+                    type="button"
+                    className={`btn btn-sm ${editPayType === pt ? "btn-primary" : "btn-ghost"}`}
+                    onClick={() => setEditPayType(pt)}
+                  >
+                    {pt === "hourly" ? "Hourly" : "Daily"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div style={{ marginBottom: 20 }}>
-              <label className="label">Hourly Rate ($/hr)</label>
+              <label className="label">{editPayType === "daily" ? "Daily Rate ($/day)" : "Pay Rate ($/hr)"}</label>
               <input
                 className="input"
                 type="number"

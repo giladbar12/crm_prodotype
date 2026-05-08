@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, useRef, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Toast from "../../components/Toast";
 import PageHeader from "../../components/PageHeader";
@@ -21,13 +22,24 @@ import {
   calcMaterialsCost,
   getWorkerById,
   generateId,
+  payTypeLabel,
+  payUnitLabel,
 } from "@/data/store";
+import type { PayType } from "@/data/store";
 import {
   updateJobBasics,
   updateJobFinancials,
   setJobContacts,
   setJobMaterials,
   setJobLaborLines,
+  acceptBid,
+  markComplete,
+  revertToBid,
+  revertToActive,
+  archiveJob,
+  unarchiveJob,
+  addJobFile,
+  removeJobFile,
 } from "@/server/actions/jobs";
 
 /** Convert a possibly-empty input string into a number, defaulting to 0. */
@@ -53,6 +65,7 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
     | "materials"
     | "labor";
 
+  const router = useRouter();
   const [committed, setCommitted] = useState<Job>(initialJob);
   const [draft, setDraft] = useState<Job | null>(null);
   const [editingSection, setEditingSection] = useState<SectionId | null>(null);
@@ -62,6 +75,9 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
   // is still resolvable from `workers` for name lookup, even if archived.
   const assignableWorkers = workers.filter((w) => !w.archivedAt);
   const [toast, setToast] = useState<string | null>(null);
+  const [showArchiveForm, setShowArchiveForm] = useState(false);
+  const [archiveReason, setArchiveReason] = useState("");
+  const [archiveIsTrash, setArchiveIsTrash] = useState(false);
 
   const isEditing = (section: SectionId) => editingSection === section;
   const isAnyEditing = editingSection !== null;
@@ -112,9 +128,23 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
         case "labor":
           updated = await setJobLaborLines(draft.id, draft.laborLines);
           break;
-        case "files":
+        case "files": {
+          // Uploads happen immediately via addJobFile; Save only needs to process removals.
+          const removedIds = committed.files
+            .filter((cf) => !draft.files.some((df) => df.id === cf.id))
+            .map((cf) => cf.id);
+          if (removedIds.length === 0) {
+            updated = committed;
+          } else {
+            let u: Job = committed;
+            for (const fileId of removedIds) {
+              u = await removeJobFile(draft.id, fileId);
+            }
+            updated = u;
+          }
+          break;
+        }
         case "calendar":
-          // these stay local for now — file upload + calendar push are still stubs
           updated = draft;
           break;
       }
@@ -139,6 +169,7 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
   }) => {
     const editing = isEditing(id);
     const blocked = isAnyEditing && !editing;
+    const locked = committed.stage === "Completed" && (id === "materials" || id === "labor");
     return (
       <div className="section-head">
         <div style={{ display: "flex", alignItems: "baseline", gap: 14 }}>
@@ -155,6 +186,10 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
                 Save
               </button>
             </>
+          ) : locked ? (
+            <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", letterSpacing: "0.12em" }}>
+              LOCKED
+            </span>
           ) : (
             <button
               type="button"
@@ -283,7 +318,7 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
             ...prev,
             laborLines: [
               ...prev.laborLines,
-              { workerId: next.id, hourlyRate: next.hourlyRate, estimatedHours: suggestedHours, actualHours: 0 },
+              { workerId: next.id, payRate: next.payRate, payType: next.payType ?? "hourly", estimatedHours: suggestedHours, actualHours: 0 },
             ],
           }
         : prev,
@@ -310,14 +345,74 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
         ...prev,
         laborLines: prev.laborLines.map((l) =>
           l.workerId === oldWorkerId
-            ? { ...l, workerId: newWorkerId, hourlyRate: newWorker?.hourlyRate ?? l.hourlyRate }
+            ? { ...l, workerId: newWorkerId, payRate: newWorker?.payRate ?? l.payRate }
             : l,
         ),
       };
     });
   };
 
-  const handleUploadBlueprint = () => setToast("Blueprint upload — pending Supabase Storage wire-up");
+  // ── Stage transitions ──
+  const handleAcceptBid = async () => {
+    try {
+      const updated = await acceptBid(committed.id);
+      setCommitted(updated);
+      router.refresh();
+      setToast(`${updated.name} moved to Active`);
+    } catch (err) { setToast(err instanceof Error ? err.message : "Failed"); }
+  };
+  const handleMarkComplete = async () => {
+    try {
+      const updated = await markComplete(committed.id);
+      setCommitted(updated);
+      router.refresh();
+      setToast(`${updated.name} marked complete`);
+    } catch (err) { setToast(err instanceof Error ? err.message : "Failed"); }
+  };
+  const handleRevertToBid = async () => {
+    try {
+      const updated = await revertToBid(committed.id);
+      setCommitted(updated);
+      router.refresh();
+      setToast(`${updated.name} moved back to Bid`);
+    } catch (err) { setToast(err instanceof Error ? err.message : "Failed"); }
+  };
+  const handleRevertToActive = async () => {
+    try {
+      const updated = await revertToActive(committed.id);
+      setCommitted(updated);
+      router.refresh();
+      setToast(`${updated.name} moved back to Active`);
+    } catch (err) { setToast(err instanceof Error ? err.message : "Failed"); }
+  };
+
+  const handleArchiveBid = async () => {
+    const reason = archiveReason.trim();
+    if (!reason) { setToast("A reason is required to archive a bid"); return; }
+    try {
+      const updated = await archiveJob(committed.id, reason, archiveIsTrash ? "trash" : undefined);
+      setCommitted(updated);
+      setShowArchiveForm(false);
+      setArchiveReason("");
+      setArchiveIsTrash(false);
+      router.refresh();
+      setToast("Bid archived");
+    } catch (err) { setToast(err instanceof Error ? err.message : "Failed"); }
+  };
+
+  const handleRestoreBid = async () => {
+    try {
+      const updated = await unarchiveJob(committed.id);
+      setCommitted(updated);
+      router.refresh();
+      setToast("Bid restored to active pipeline");
+    } catch (err) { setToast(err instanceof Error ? err.message : "Failed"); }
+  };
+
+  const removeFileDraft = (fileId: string) => {
+    setDraft((prev) => prev ? { ...prev, files: prev.files.filter((f) => f.id !== fileId) } : prev);
+  };
+
   const handleAddCalendarEvent = () => setToast("Push to calendar — pending Google Calendar OAuth");
 
   // ─────────────────────────────────────────────────────────────────
@@ -350,16 +445,185 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
       />
 
       {/* Sub-badges row */}
-      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 18, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
         <span className={`tag ${job.type.toLowerCase()}`}>{job.type}</span>
-        <span className={`tag ${job.stage.toLowerCase()}`}>{job.stage}</span>
-        {job.stage === "Completed" && <span className="stamp stamp-ok">Approved</span>}
-        {job.stage === "Active"    && <span className="stamp stamp-info">Issued</span>}
-        {job.stage === "Bid"       && <span className="stamp stamp-rev">Rev · Pending</span>}
+        {committed.archivedAt ? (
+          <>
+            <span style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: 10,
+              letterSpacing: "0.1em",
+              textTransform: "uppercase",
+              color: "var(--text-dim)",
+              background: "var(--surface-2)",
+              border: "1px solid var(--border-hairline)",
+              padding: "2px 7px",
+              borderRadius: 2,
+            }}>Archived</span>
+            {committed.archiveLabel === "trash" && <span className="stamp stamp-rev">Trash</span>}
+          </>
+        ) : (
+          <>
+            <span className={`tag ${job.stage.toLowerCase()}`}>{job.stage}</span>
+            {job.stage === "Completed" && <span className="stamp stamp-ok">Approved</span>}
+            {job.stage === "Active"    && <span className="stamp stamp-info">Issued</span>}
+            {job.stage === "Bid"       && <span className="stamp stamp-rev">Rev · Pending</span>}
+          </>
+        )}
         {job.startDate && (
           <span className="label-caps" style={{ marginLeft: 6 }}>
             {job.startDate}{job.endDate ? ` → ${job.endDate}` : ""}
           </span>
+        )}
+      </div>
+
+      {/* Stage transition strip */}
+      <div style={{ marginBottom: showArchiveForm ? 8 : 22 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {committed.stage === "Bid" && !committed.archivedAt && (
+            <>
+              <button className="btn btn-success btn-sm" onClick={handleAcceptBid} disabled={isAnyEditing}>
+                Accept Bid →
+              </button>
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ color: "var(--text-muted)" }}
+                onClick={() => { setShowArchiveForm((v) => !v); setArchiveReason(""); setArchiveIsTrash(false); }}
+                disabled={isAnyEditing}
+              >
+                {showArchiveForm ? "Cancel Archive" : "Archive Bid"}
+              </button>
+            </>
+          )}
+          {committed.stage === "Bid" && committed.archivedAt && (
+            <>
+              <span style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 10,
+                letterSpacing: "0.12em",
+                textTransform: "uppercase",
+                color: "var(--text-dim)",
+                padding: "4px 10px",
+                border: "1px dashed var(--border-hairline)",
+              }}>
+                {committed.archiveLabel === "trash" ? "Archived · Trash" : "Archived · Lost Bid"}
+              </span>
+              <button className="btn btn-ghost btn-sm" onClick={handleRestoreBid} disabled={isAnyEditing}>
+                Restore to Pipeline
+              </button>
+            </>
+          )}
+          {committed.stage === "Active" && (
+            <>
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ color: "var(--text-muted)" }}
+                onClick={handleRevertToBid}
+                disabled={isAnyEditing}
+              >
+                ← Revert to Bid
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={handleMarkComplete} disabled={isAnyEditing}>
+                Mark Complete
+              </button>
+            </>
+          )}
+          {committed.stage === "Completed" && (
+            <button
+              className="btn btn-ghost btn-sm"
+              style={{ color: "var(--text-muted)" }}
+              onClick={handleRevertToActive}
+              disabled={isAnyEditing}
+            >
+              ← Revert to Active
+            </button>
+          )}
+          {isAnyEditing && (
+            <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", letterSpacing: "0.1em" }}>
+              FINISH EDITING TO CHANGE STAGE
+            </span>
+          )}
+        </div>
+
+        {/* Archive reason form — expands inline when "Archive Bid" is clicked */}
+        {showArchiveForm && committed.stage === "Bid" && !committed.archivedAt && (
+          <div className="surface" style={{ marginTop: 10, marginBottom: 14, padding: 16 }}>
+            {committed.archiveReason && (
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-dim)", marginBottom: 10, letterSpacing: "0.08em" }}>
+                Previous reason: {committed.archiveReason}
+              </div>
+            )}
+            <div style={{ marginBottom: 12 }}>
+              <label className="label">
+                Why is this bid being archived?&nbsp;<span style={{ color: "var(--danger)" }}>*</span>
+              </label>
+              <textarea
+                className="input"
+                rows={2}
+                value={archiveReason}
+                onChange={(e) => setArchiveReason(e.target.value)}
+                placeholder="e.g., Client chose a lower bid. Budget cut. Project put on hold."
+                autoFocus
+              />
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>
+                Bids without the Trash label are auditable — they help track win/loss patterns over time.
+              </div>
+            </div>
+            <label style={{
+              display: "flex",
+              gap: 10,
+              alignItems: "flex-start",
+              cursor: "pointer",
+              marginBottom: 14,
+              padding: "10px 12px",
+              border: "1px solid var(--border-hairline)",
+              background: archiveIsTrash ? "var(--surface-2)" : "transparent",
+            }}>
+              <input
+                type="checkbox"
+                checked={archiveIsTrash}
+                onChange={(e) => setArchiveIsTrash(e.target.checked)}
+                style={{ marginTop: 2, flexShrink: 0 }}
+              />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)", marginBottom: 2 }}>Mark as Trash</div>
+                <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                  Low-quality lead or spam — skip in win/loss analysis. Leave unchecked for real lost bids.
+                </div>
+              </div>
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => { setShowArchiveForm(false); setArchiveReason(""); setArchiveIsTrash(false); }}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ color: "var(--danger)" }}
+                onClick={handleArchiveBid}
+                disabled={!archiveReason.trim()}
+              >
+                Confirm Archive
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Show archive reason inline when the bid is already archived */}
+        {committed.archivedAt && committed.archiveReason && (
+          <div style={{
+            marginTop: 8,
+            marginBottom: 14,
+            fontFamily: "var(--font-mono)",
+            fontSize: 10,
+            color: "var(--text-dim)",
+            letterSpacing: "0.06em",
+            paddingLeft: 2,
+          }}>
+            REASON · {committed.archiveReason}
+          </div>
         )}
       </div>
 
@@ -630,7 +894,7 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
           </div>
         </div>
 
-        {/* ─── Project Files / Blueprint ─── */}
+        {/* ─── Project Files ─── */}
         <SectionHead
           id="files"
           title="Project Files"
@@ -652,26 +916,61 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
                 >
                   <span className="mono" style={{ fontSize: 11, color: "var(--amber)", letterSpacing: "0.2em" }}>[PDF]</span>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 500, marginBottom: 2, color: "var(--text-primary)" }}>{file.name}</div>
-                    <div className="label-caps" style={{ fontSize: 10 }}>UPLOADED · {file.uploadedAt}</div>
+                    {file.url ? (
+                      <a
+                        href="#"
+                        onClick={(e) => { e.preventDefault(); openPdfDataUrl(file.url!); }}
+                        style={{
+                          fontWeight: 500,
+                          marginBottom: 2,
+                          color: "var(--text-primary)",
+                          borderBottom: "1px solid var(--border-strong)",
+                          textDecoration: "none",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {file.name}
+                      </a>
+                    ) : (
+                      <div style={{ fontWeight: 500, marginBottom: 2, color: "var(--text-primary)" }}>{file.name}</div>
+                    )}
+                    <div className="label-caps" style={{ fontSize: 10, marginTop: 3 }}>UPLOADED · {file.uploadedAt}</div>
                   </div>
+                  {file.url && !isEditing("files") && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ flexShrink: 0 }}
+                      onClick={() => openPdfDataUrl(file.url!)}
+                    >
+                      View
+                    </button>
+                  )}
+                  {isEditing("files") && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: "var(--danger)", flexShrink: 0 }}
+                      onClick={() => removeFileDraft(file.id)}
+                      aria-label="Remove file"
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
           ) : (
             <div className="empty-col" style={{ padding: "24px 0" }}>No files uploaded</div>
           )}
-          {/* TODO[blueprint]: Replace this stub with a real file picker that uploads
-              to Supabase Storage. The bucket should be private, and the JobFile record
-              should store both the path (`url`) and `kind: "Blueprint"`. */}
-          <button
-            className="btn btn-ghost"
-            onClick={handleUploadBlueprint}
+          <FileUploadButton
+            jobId={committed.id}
             disabled={!isEditing("files")}
-            style={{ marginTop: 18 }}
-          >
-            Upload Blueprint (PDF)
-          </button>
+            onUploaded={(f) => {
+              setCommitted((prev) => ({ ...prev, files: [...prev.files, f] }));
+              setDraft((prev) => prev ? { ...prev, files: [...prev.files, f] } : prev);
+            }}
+          />
         </div>
 
         {/* ─── Calendar Integration (stub) ─── */}
@@ -819,9 +1118,9 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
               <thead>
                 <tr>
                   <th>Worker</th>
-                  <th className="num">Rate ($/hr)</th>
-                  <th className="num">Est Hrs</th>
-                  <th className="num">Act Hrs</th>
+                  <th className="num">Rate</th>
+                  <th className="num">Est</th>
+                  <th className="num">Act</th>
                   <th className="num">Est Pay</th>
                   <th className="num">Act Pay</th>
                   <th className="num">Δ</th>
@@ -853,41 +1152,64 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
                           ))}
                         </select>
                       </td>
+                      {/* Rate — shows /hr or /day; editing mode adds a pay-type selector */}
                       <td className="num">
-                        <input
-                          className="input num"
-                          type="number"
-                          min={0}
-                          step="0.5"
-                          disabled={!isEditing("labor")}
-                          value={line.hourlyRate}
-                          onChange={(e) => updateLaborLine(line.workerId, { hourlyRate: toNum(e.target.value) })}
-                          style={{ width: 90, textAlign: "right" }}
-                        />
+                        {isEditing("labor") ? (
+                          <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
+                            <input
+                              className="input num"
+                              type="number"
+                              min={0}
+                              step="0.5"
+                              value={line.payRate}
+                              onChange={(e) => updateLaborLine(line.workerId, { payRate: toNum(e.target.value) })}
+                              style={{ width: 80, textAlign: "right" }}
+                            />
+                            <select
+                              className="input"
+                              value={line.payType ?? "hourly"}
+                              onChange={(e) => updateLaborLine(line.workerId, { payType: e.target.value as PayType })}
+                              style={{ width: 60, padding: "4px 6px", fontSize: 11 }}
+                            >
+                              <option value="hourly">/hr</option>
+                              <option value="daily">/day</option>
+                            </select>
+                          </div>
+                        ) : (
+                          <>{formatCurrency(line.payRate)}<span style={{ color: "var(--text-dim)", marginLeft: 2 }}>{payTypeLabel(line.payType)}</span></>
+                        )}
                       </td>
+                      {/* Est */}
                       <td className="num">
-                        <input
-                          className="input num"
-                          type="number"
-                          min={0}
-                          step="0.5"
-                          disabled={!isEditing("labor")}
-                          value={line.estimatedHours}
-                          onChange={(e) => updateLaborLine(line.workerId, { estimatedHours: toNum(e.target.value) })}
-                          style={{ width: 80, textAlign: "right" }}
-                        />
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
+                          <input
+                            className="input num"
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            disabled={!isEditing("labor")}
+                            value={line.estimatedHours}
+                            onChange={(e) => updateLaborLine(line.workerId, { estimatedHours: toNum(e.target.value) })}
+                            style={{ width: 70, textAlign: "right" }}
+                          />
+                          {!isEditing("labor") && <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{payUnitLabel(line.payType)}</span>}
+                        </div>
                       </td>
+                      {/* Act */}
                       <td className="num">
-                        <input
-                          className="input num"
-                          type="number"
-                          min={0}
-                          step="0.5"
-                          disabled={!isEditing("labor")}
-                          value={line.actualHours}
-                          onChange={(e) => updateLaborLine(line.workerId, { actualHours: toNum(e.target.value) })}
-                          style={{ width: 80, textAlign: "right" }}
-                        />
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
+                          <input
+                            className="input num"
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            disabled={!isEditing("labor")}
+                            value={line.actualHours}
+                            onChange={(e) => updateLaborLine(line.workerId, { actualHours: toNum(e.target.value) })}
+                            style={{ width: 70, textAlign: "right" }}
+                          />
+                          {!isEditing("labor") && <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{payUnitLabel(line.payType)}</span>}
+                        </div>
                       </td>
                       <td className="num" style={{ color: "var(--text-secondary)" }}>{formatCurrency(estPay)}</td>
                       <td className="num" style={{ fontWeight: 600 }}>
@@ -988,5 +1310,97 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
 
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}
     </>
+  );
+}
+
+/* ── PDF viewer helper ───────────────────────────────────────────────────── */
+
+// Chrome blocks navigation to data: URLs from anchor href for security reasons.
+// Convert to a blob URL at click time so the browser renders it natively.
+function openPdfDataUrl(dataUrl: string) {
+  const [header, data] = dataUrl.split(",");
+  const mime = header.match(/:(.*?);/)![1];
+  const binary = atob(data);
+  const arr = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) arr[i] = binary.charCodeAt(i);
+  const blob = new Blob([arr], { type: mime });
+  const blobUrl = URL.createObjectURL(blob);
+  window.open(blobUrl, "_blank");
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+}
+
+/* ── FileUploadButton ────────────────────────────────────────────────────── */
+
+function FileUploadButton({
+  jobId,
+  disabled,
+  onUploaded,
+}: {
+  jobId: string;
+  disabled?: boolean;
+  onUploaded: (file: import("@/data/store").JobFile) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setError(null);
+    setUploading(true);
+    const today = new Date().toISOString().split("T")[0];
+    try {
+      for (const file of files) {
+        if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+          setError("Only PDF files are accepted");
+          continue;
+        }
+        const url = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const newFile: import("@/data/store").JobFile = {
+          id: Math.random().toString(36).substring(2, 10),
+          name: file.name,
+          uploadedAt: today,
+          url,
+        };
+        const updated = await addJobFile(jobId, newFile);
+        const saved = updated.files.find((f) => f.name === file.name && f.uploadedAt === today);
+        if (saved) onUploaded(saved);
+      }
+    } catch {
+      setError("Upload failed");
+    } finally {
+      setUploading(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  return (
+    <div style={{ padding: "16px 22px 4px" }}>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        multiple
+        style={{ display: "none" }}
+        onChange={handleChange}
+      />
+      <button
+        className="btn btn-ghost"
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        disabled={disabled || uploading}
+      >
+        {uploading ? "Uploading…" : "+ Upload PDF"}
+      </button>
+      {error && (
+        <span style={{ marginLeft: 12, fontSize: 11, color: "var(--danger)" }}>{error}</span>
+      )}
+    </div>
   );
 }

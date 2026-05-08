@@ -7,7 +7,8 @@ import { requireSession } from "@/server/auth";
 
 const NewWorkerSchema = z.object({
   name:       z.string().min(1),
-  hourlyRate: z.number().positive(),
+  payRate: z.number().positive(),
+  payType:    z.enum(["hourly", "daily"]).default("hourly"),
 });
 
 export async function listWorkers() {
@@ -28,7 +29,7 @@ export async function createWorker(input: unknown) {
 }
 
 /** Update mutable worker fields. Currently only hourly rate is editable post-creation. */
-export async function updateWorker(id: string, patch: { hourlyRate: number }) {
+export async function updateWorker(id: string, patch: { payRate: number }) {
   await requireSession();
   const worker = await workersRepo.update(id, patch);
   revalidatePath("/workers");
@@ -43,9 +44,14 @@ export async function updateWorker(id: string, patch: { hourlyRate: number }) {
  * - forward-only: updates the reference rate on the roster; existing labor
  *   lines (which snapshot the rate at assignment time) are left unchanged.
  */
-export async function updateWorkerRate(id: string, hourlyRate: number, retroactive: boolean) {
+export async function updateWorkerRate(
+  id: string,
+  payRate: number,
+  retroactive: boolean,
+  payType: "hourly" | "daily" = "hourly",
+) {
   await requireSession();
-  const worker = await workersRepo.update(id, { hourlyRate });
+  const worker = await workersRepo.update(id, { payRate, payType });
 
   if (retroactive) {
     const allJobs = await jobsRepo.list();
@@ -54,7 +60,7 @@ export async function updateWorkerRate(id: string, hourlyRate: number, retroacti
       affected.map((j) =>
         jobsRepo.setLaborLines(
           j.id,
-          j.laborLines.map((l) => (l.workerId === id ? { ...l, hourlyRate } : l)),
+          j.laborLines.map((l) => (l.workerId === id ? { ...l, payRate } : l)),
         ),
       ),
     );

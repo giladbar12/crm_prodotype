@@ -29,9 +29,9 @@ export interface JobRepo {
   create(input: NewJobInput): Promise<Job>;
   /** Patch any subset of job fields. Returns the updated record. */
   update(id: string, patch: Partial<Job>): Promise<Job>;
-  /** Soft delete: sets archivedAt. All child rows are preserved. */
-  archive(id: string): Promise<Job>;
-  /** Reverse archive: clears archivedAt so the job is active again. */
+  /** Soft delete a bid: sets archivedAt + reason + optional trash label. Only valid for Bid-stage jobs. */
+  archive(id: string, reason: string, label?: "trash"): Promise<Job>;
+  /** Reverse archive: clears archivedAt, archiveReason, archiveLabel. */
   unarchive(id: string): Promise<Job>;
 
   /* ── Section-level mutations ────────────────────────────────────────────
@@ -49,7 +49,7 @@ export interface WorkerRepo {
   /** All workers — both active and archived. Filter by archivedAt at the call site. */
   list(): Promise<Worker[]>;
   get(id: string): Promise<Worker | null>;
-  create(input: { name: string; hourlyRate: number }): Promise<Worker>;
+  create(input: { name: string; payRate: number; payType?: "hourly" | "daily" }): Promise<Worker>;
   update(id: string, patch: Partial<Worker>): Promise<Worker>;
   /** Soft delete: sets archivedAt. The worker keeps appearing on past labor lines. */
   archive(id: string): Promise<Worker>;

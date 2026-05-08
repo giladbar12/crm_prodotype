@@ -57,6 +57,7 @@ async function main() {
     startDate: "",
     notes: "",
     contacts: [],
+    files: [],
   });
   assert(created.id.length > 0, "created job missing id");
   console.log(`[5/7] jobsRepo.create(...) → id=${created.id}`);

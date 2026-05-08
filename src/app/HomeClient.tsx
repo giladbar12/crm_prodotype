@@ -57,13 +57,14 @@ export default function HomeClient({ initialJobs, initialNotifications }: Props)
   const [showNewJobModal, setShowNewJobModal] = useState(false);
 
   // ── Derived data ──
-  const bids = jobs.filter((j) => j.stage === "Bid");
+  const bids = jobs.filter((j) => j.stage === "Bid" && !j.archivedAt);
   const activeJobs = jobs.filter((j) => j.stage === "Active");
   const completed = jobs.filter((j) => j.stage === "Completed");
 
   /** Roll-up totals per stage column — both revenue (bidSize) and internal cost. */
   const sumBidSize = (list: Job[]) => list.reduce((s, j) => s + j.bidSize, 0);
   const sumEstCost = (list: Job[]) => list.reduce((s, j) => s + j.estimatedTotalCost, 0);
+  const sumActualCost = (list: Job[]) => list.reduce((s, j) => s + j.actualCost, 0);
 
   // ── Pipeline handlers ──
   const handleAcceptBid = useCallback(async (id: string, name: string) => {
@@ -124,6 +125,7 @@ export default function HomeClient({ initialJobs, initialNotifications }: Props)
         completedAt: formJob.completedAt,
         notes: formJob.notes,
         contacts: formJob.contacts,
+        files: formJob.files,
       });
       setJobs((prev) => [...prev, created]);
       setToast(
@@ -289,7 +291,7 @@ export default function HomeClient({ initialJobs, initialNotifications }: Props)
             title="Completed"
             count={completed.length}
             totalBid={sumBidSize(completed)}
-            totalCost={sumEstCost(completed)}
+            totalCost={sumActualCost(completed)}
           >
             {completed.map((job) => (
               <Link key={job.id} href={`/jobs/${job.id}`}>
@@ -307,7 +309,12 @@ export default function HomeClient({ initialJobs, initialNotifications }: Props)
                     <span className="stamp stamp-ok">Approved</span>
                   </div>
                   <div className="job-row">
-                    <div className="job-cost">{formatCurrency(job.bidSize)}</div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span className="job-cost">{formatCurrency(job.actualCost > 0 ? job.actualCost : job.bidSize)}</span>
+                      <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
+                        {job.actualCost > 0 ? `BID ${formatCurrency(job.bidSize)}` : "ACTUAL —"}
+                      </span>
+                    </div>
                     <button
                       className="btn btn-ghost btn-sm"
                       style={{ color: "var(--text-muted)" }}
@@ -531,7 +538,7 @@ function PipelineCol({
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
           <span className="col-total">{formatCurrency(totalBid)}</span>
           <span style={{ fontSize: 9, fontFamily: "var(--font-mono)", letterSpacing: 1.5, color: "var(--text-muted)", textTransform: "uppercase" }}>
-            EST {formatCurrency(totalCost)}
+            {kind === "completed" ? "ACT" : "EST"} {formatCurrency(totalCost)}
           </span>
         </div>
       </div>
