@@ -92,22 +92,6 @@ export default function LoginClient() {
           </button>
         </form>
 
-        {/* Dev stub hint */}
-        <div style={{
-          marginTop: 28,
-          paddingTop: 14,
-          borderTop: "1px dashed var(--border-hairline)",
-          fontFamily: "var(--font-mono)",
-          fontSize: 10,
-          color: "var(--text-dim)",
-          letterSpacing: "0.12em",
-          lineHeight: 1.8,
-        }}>
-          <div style={{ color: "var(--amber)", opacity: 0.7, marginBottom: 2 }}>DEV · STUB CREDENTIALS</div>
-          <div>owner@example.com</div>
-          <div>password</div>
-        </div>
-
       </div>
     </div>
   );

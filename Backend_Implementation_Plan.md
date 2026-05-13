@@ -19,8 +19,10 @@ When a code sample uses a concept that hasn't been introduced yet, look for a "*
 > 1. Implement the Supabase repo methods (all throw `NOT_IMPLEMENTED` today)
 > 2. Swap `getSession()` in `auth.ts` for the real Supabase server client
 > 3. Write and apply the SQL migration (`supabase/migrations/0001_init.sql`)
-> 4. Thread `session.userId` → `owner_id` in `createJob` / `createWorker`
-> 5. Fill in `.env.local` with real Supabase URL + keys
+> 4. Fill in `.env.local` with real Supabase URL + keys
+>
+> **Architecture note — shared data model (updated 2026-05-07):**
+> This is a team CRM: all authenticated users see and edit the same jobs, workers, and notifications. There is no per-user data isolation. RLS policies allow any authenticated user to read and write all rows. User identity is preserved via `created_by` audit columns on `jobs` and `workers` for accountability; it does not gate access. `owner_id` columns have been removed from the schema.
 >
 > **Deferred until after Supabase MVP:**
 > - Google Calendar sync (stub in place, `TODO[google-calendar]`)
@@ -69,7 +71,7 @@ Right now the app stores everything in memory. Open `/jobs/j1`, edit a contact, 
 A real backend gives us three things the app currently lacks:
 
 - **Persistence** — data survives reloads, browser restarts, and device changes.
-- **Authentication** — every row is owned by a specific user, and only that user can see it.
+- **Authentication** — only authenticated users can access or modify data. All authenticated users share the same dataset; individual logins are tracked in audit fields (`created_by`) for accountability, not for access control.
 - **Centralization** — the same job edited on a phone is the same job seen on a desktop, in real time.
 
 Eventually we'll use **Supabase** (a hosted Postgres database + auth + file storage product) for all three. But before signing up for Supabase or writing a single SQL query, there's a lot of structural work we can do that makes the eventual swap mechanical:
@@ -1591,20 +1593,19 @@ create type pay_type        as enum ('hourly', 'daily');
 -- ── Workers ─────────────────────────────────────────────────────────────────
 create table public.workers (
   id          uuid        primary key default gen_random_uuid(),
-  owner_id    uuid        not null references auth.users(id) on delete cascade,
   name        text        not null,
   pay_rate    numeric(10,2) not null,                -- $/hr or $/day depending on pay_type
   pay_type    pay_type    not null default 'hourly',
   archived_at timestamptz,                           -- null = active (soft delete)
+  created_by  uuid        references auth.users(id) on delete set null,  -- audit trail
   created_at  timestamptz not null default now()
 );
 -- Index used by the active-workers dropdown:
--- create index workers_active_idx on public.workers (owner_id) where archived_at is null;
+-- create index workers_active_idx on public.workers where archived_at is null;
 
 -- ── Jobs ─────────────────────────────────────────────────────────────────────
 create table public.jobs (
   id                        uuid        primary key default gen_random_uuid(),
-  owner_id                  uuid        not null references auth.users(id) on delete cascade,
   name                      text        not null,
   type                      job_type    not null,
   stage                     job_stage   not null default 'Bid',
@@ -1623,6 +1624,7 @@ create table public.jobs (
   archive_label             text check (archive_label in ('trash')),  -- null = real lost bid
   notes                     text          not null default '',
   google_calendar_event_id  text,         -- TODO[google-calendar]
+  created_by                uuid          references auth.users(id) on delete set null,  -- audit trail
   created_at                timestamptz   not null default now()
 );
 
@@ -1677,7 +1679,6 @@ create table public.job_files (
 -- ── Notifications ────────────────────────────────────────────────────────────
 create table public.notifications (
   id         uuid    primary key default gen_random_uuid(),
-  owner_id   uuid    not null references auth.users(id) on delete cascade,
   job_id     uuid    references public.jobs(id) on delete cascade,
   message    text    not null,
   type       text    not null check (type in ('info', 'success', 'warning')),
@@ -1686,8 +1687,10 @@ create table public.notifications (
 );
 
 -- ── Row Level Security ───────────────────────────────────────────────────────
--- All tables are owner-scoped. Default-deny: without a matching policy,
--- no rows are visible to anyone.
+-- Shared-data model: any authenticated user can read and write all rows.
+-- There is no per-user isolation — all team members see the same jobs, workers,
+-- and notifications. Default-deny is still active; without the policies below,
+-- no rows would be visible even to authenticated users.
 alter table public.workers          enable row level security;
 alter table public.jobs             enable row level security;
 alter table public.job_contacts     enable row level security;
@@ -1696,32 +1699,28 @@ alter table public.job_labor_lines  enable row level security;
 alter table public.job_files        enable row level security;
 alter table public.notifications    enable row level security;
 
-create policy workers_owner on public.workers
-  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+-- Top-level tables: any authenticated user gets full CRUD.
+create policy workers_team on public.workers
+  for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
-create policy jobs_owner on public.jobs
-  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy jobs_team on public.jobs
+  for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
--- Child tables inherit access through the parent job's owner.
--- Repeat this pattern for all child tables:
-create policy contacts_via_job on public.job_contacts
-  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
-  with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
+-- Child tables: same — any authenticated user can read/write rows for any job.
+create policy contacts_team on public.job_contacts
+  for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
-create policy materials_via_job on public.job_materials
-  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
-  with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
+create policy materials_team on public.job_materials
+  for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
-create policy labor_via_job on public.job_labor_lines
-  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
-  with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
+create policy labor_team on public.job_labor_lines
+  for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
-create policy files_via_job on public.job_files
-  using   (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()))
-  with check (exists (select 1 from public.jobs j where j.id = job_id and j.owner_id = auth.uid()));
+create policy files_team on public.job_files
+  for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
-create policy notifications_owner on public.notifications
-  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy notifications_team on public.notifications
+  for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 -- ── Storage bucket ───────────────────────────────────────────────────────────
 -- TODO[supabase-storage]: create private bucket "job-files".
@@ -1857,23 +1856,22 @@ If both pass the same suite, the swap is safe.
 | 1 | `src/server/repos/jobs.supabase.ts` | Replace all 10 `throw NOT_IMPLEMENTED` with real Supabase queries (see SQL schema in Phase 10 for column names) |
 | 2 | `src/server/repos/workers.supabase.ts` | Same — 5 methods (list, get, create, update, archive/unarchive via `archived_at`) |
 | 3 | `src/server/repos/notifications.supabase.ts` | Same — 3 methods |
-| 4 | `src/server/auth.ts` | Swap stub `getSession()` for real `createServerClient(...).auth.getUser()`; add `owner_id` to session; redirect to `/login` from `requireSession()` |
-| 5 | `src/server/actions/jobs.ts` + `workers.ts` | Pass `session.userId` as `owner_id` when calling `repo.create()` — the `owner_id NOT NULL` column will reject rows without it |
+| 4 | `src/server/auth.ts` | Swap stub `getSession()` for real `createServerClient(...).auth.getUser()`; redirect to `/login` from `requireSession()`. Pass `session.userId` as `created_by` in `repo.create()` calls for audit trail (nullable — won't reject rows if omitted). |
 
 **Plus before any of the above will have data:**
 
 | # | Action |
 |---|--------|
-| 6 | Create the Supabase project at supabase.com, copy URL + keys into `.env.local`, set `BACKEND=supabase` |
-| 7 | Run `supabase db push` with the migration from Phase 10 |
-| 8 | `npm install @supabase/ssr @supabase/supabase-js` |
-| 9 | Build `/login` page (Supabase magic-link is ~30 lines) |
+| 5 | Create the Supabase project at supabase.com, copy URL + keys into `.env.local`, set `BACKEND=supabase` |
+| 6 | Run `supabase db push` with the migration from Phase 10 |
+| 7 | `npm install @supabase/ssr @supabase/supabase-js` |
+| 8 | Build `/login` page (Supabase magic-link is ~30 lines); invite team members via Supabase Dashboard → Authentication → Users → "Invite user" |
 
 ### Recommended go-live order
 
 1. Fill in `.env.local`, run the migration, install packages.
-2. Wire auth (`src/server/auth.ts`) + build the login page. Verify `requireSession()` returns a real user.
-3. Implement `jobs.supabase.ts` — start with `list` + `get` + `create` + `update`. Run the contract test suite (`npm test`) after each method. Add `owner_id` to `createJob`.
+2. Wire auth (`src/server/auth.ts`) + build the login page. Verify `requireSession()` returns a real user. Invite the first team member via Supabase Dashboard → Auth → Users.
+3. Implement `jobs.supabase.ts` — start with `list` + `get` + `create` + `update`. Run the contract test suite (`npm test`) after each method. Pass `session.userId` as `created_by` in `createJob`.
 4. Implement `workers.supabase.ts` and `notifications.supabase.ts`.
 5. Set `BACKEND=supabase`. Restart the dev server. Click through the full app.
 6. Wire Supabase Storage for PDF files (see below) — independent of the CRUD swap.
@@ -1894,6 +1892,7 @@ The Supabase repo must translate between camelCase TypeScript fields and snake_c
 
 | TypeScript | SQL column |
 |------------|------------|
+| `createdBy` | `created_by` |
 | `payRate` | `pay_rate` |
 | `payType` | `pay_type` |
 | `estimatedHours` | `estimated_hours` |

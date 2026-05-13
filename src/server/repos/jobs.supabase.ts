@@ -1,120 +1,278 @@
-/**
- * Supabase implementation of JobRepo — STUB.
- *
- * Every method throws `NOT_IMPLEMENTED` with a TODO[supabase] hint pointing
- * at the SQL / Supabase JS call that should land here.
- *
- * Why we create this file before any of it works:
- *   - TypeScript guarantees this object satisfies JobRepo, the same contract
- *     memoryJobRepo satisfies. If a method is added to JobRepo later, this
- *     file fails to compile until you add the new method (with a TODO).
- *   - The driver switch in index.ts can pick this implementation with a
- *     single env var flip — no other file in the codebase changes.
- *   - The eventual "wire Supabase" task becomes a checklist: grep for
- *     TODO[supabase], replace the throw with the real query, run the
- *     contract tests.
- */
+import type { Job, Contact, Material, LaborLine, JobFile } from "@/data/store";
 import type { JobRepo } from "./types";
-import { NOT_IMPLEMENTED } from "./_supabase-stub";
+import { createServiceClient } from "@/server/supabase";
+
+const supabase = createServiceClient();
+
+const FULL_SELECT = `*, job_contacts(*), job_materials(*), job_labor_lines(*), job_files(*)`;
+
+const today = (): string => new Date().toISOString().split("T")[0];
+
+// ── Row → TypeScript mappers ─────────────────────────────────────────────────
+
+function rowToJob(row: Record<string, unknown>): Job {
+  const contacts: Contact[] = ((row.job_contacts as Record<string, unknown>[]) ?? [])
+    .sort((a, b) => (a.position as number) - (b.position as number))
+    .map((c) => ({
+      name:    (c.name    as string) ?? undefined,
+      role:    (c.role    as string) ?? undefined,
+      phone:   (c.phone   as string) ?? undefined,
+      email:   (c.email   as string) ?? undefined,
+      company: (c.company as string) ?? undefined,
+      address: (c.address as string) ?? undefined,
+      notes:   (c.notes   as string) ?? undefined,
+    }));
+
+  const materials: Material[] = ((row.job_materials as Record<string, unknown>[]) ?? [])
+    .map((m) => ({
+      id:          m.id as string,
+      name:        m.name as string,
+      quantity:    Number(m.quantity),
+      unitCost:    Number(m.unit_cost),
+      status:      m.status as Material["status"],
+      orderedAt:   (m.ordered_at   as string) ?? undefined,
+      deliveredAt: (m.delivered_at as string) ?? undefined,
+    }));
+
+  const laborLines: LaborLine[] = ((row.job_labor_lines as Record<string, unknown>[]) ?? [])
+    .map((l) => ({
+      workerId:       l.worker_id as string,
+      payRate:        Number(l.pay_rate),
+      payType:        (l.pay_type as LaborLine["payType"]) ?? "hourly",
+      estimatedHours: Number(l.estimated_hours),
+      actualHours:    Number(l.actual_hours),
+    }));
+
+  const files: JobFile[] = ((row.job_files as Record<string, unknown>[]) ?? [])
+    .map((f) => ({
+      id:          f.id as string,
+      name:        f.name as string,
+      uploadedAt:  f.uploaded_at as string,
+      storagePath: (f.storage_path as string) ?? undefined,
+    }));
+
+  return {
+    id:                  row.id as string,
+    name:                row.name as string,
+    type:                row.type as Job["type"],
+    stage:               row.stage as Job["stage"],
+    constructionCompany: row.construction_company as string,
+    location:            row.location as string,
+    bidSize:             Number(row.bid_size),
+    estimatedTotalCost:  Number(row.estimated_total_cost),
+    marginPercent:       Number(row.margin_percent),
+    actualCost:          Number(row.actual_cost),
+    estimatedWeeks:      row.estimated_weeks as number,
+    startDate:           (row.start_date   as string) ?? "",
+    endDate:             (row.end_date     as string) ?? undefined,
+    completedAt:         (row.completed_at as string) ?? undefined,
+    archivedAt:          (row.archived_at  as string) ?? undefined,
+    archiveReason:       (row.archive_reason as string) ?? undefined,
+    archiveLabel:        (row.archive_label  as "trash") ?? undefined,
+    notes:               row.notes as string,
+    createdAt:           row.created_at as string,
+    contacts,
+    materials,
+    laborLines,
+    files,
+  };
+}
+
+// ── Repo implementation ──────────────────────────────────────────────────────
 
 export const supabaseJobRepo: JobRepo = {
   async list() {
-    // TODO[supabase]:
-    //   const { data, error } = await supabase
-    //     .from("jobs")
-    //     .select("*, contacts:job_contacts(*), materials:job_materials(*), labor:job_labor_lines(*), files:job_files(*)")
-    //     .order("created_at", { ascending: false });
-    //   if (error) throw error;
-    //   return data.map(rowToJob);
-    throw NOT_IMPLEMENTED("jobs.list");
+    const { data, error } = await supabase
+      .from("jobs")
+      .select(FULL_SELECT)
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return (data ?? []).map((r) => rowToJob(r as Record<string, unknown>));
   },
 
   async get(id) {
-    // TODO[supabase]:
-    //   const { data, error } = await supabase
-    //     .from("jobs")
-    //     .select("*, contacts:job_contacts(*), materials:job_materials(*), labor:job_labor_lines(*), files:job_files(*)")
-    //     .eq("id", id)
-    //     .maybeSingle();
-    //   if (error) throw error;
-    //   return data ? rowToJob(data) : null;
-    void id;
-    throw NOT_IMPLEMENTED("jobs.get");
+    const { data, error } = await supabase
+      .from("jobs")
+      .select(FULL_SELECT)
+      .eq("id", id)
+      .single();
+    if (error) {
+      if (error.code === "PGRST116") return null;
+      throw error;
+    }
+    return rowToJob(data as Record<string, unknown>);
   },
 
   async create(input) {
-    // TODO[supabase]: insert into jobs in a tx, then bulk-insert contacts.
-    //   The schema in supabase/migrations/0001_init.sql has owner_id NOT NULL —
-    //   pull the user id from `requireSession()` in the calling action and
-    //   pass it through here.
-    void input;
-    throw NOT_IMPLEMENTED("jobs.create");
+    const { contacts = [], ...fields } = input;
+
+    const { data: row, error } = await supabase
+      .from("jobs")
+      .insert({
+        name:                 fields.name,
+        type:                 fields.type,
+        stage:                fields.stage,
+        construction_company: fields.constructionCompany,
+        location:             fields.location,
+        bid_size:             fields.bidSize,
+        estimated_total_cost: fields.estimatedTotalCost,
+        margin_percent:       fields.marginPercent,
+        actual_cost:          fields.actualCost,
+        estimated_weeks:      fields.estimatedWeeks,
+        start_date:           fields.startDate || null,
+        end_date:             fields.endDate   || null,
+        notes:                fields.notes,
+      })
+      .select()
+      .single();
+    if (error) throw error;
+
+    const jobId = (row as Record<string, unknown>).id as string;
+
+    if (contacts.length > 0) {
+      const { error: cErr } = await supabase.from("job_contacts").insert(
+        contacts.map((c, i) => ({
+          job_id: jobId, position: i,
+          name: c.name ?? null, role: c.role ?? null, phone: c.phone ?? null,
+          email: c.email ?? null, company: c.company ?? null,
+          address: c.address ?? null, notes: c.notes ?? null,
+        }))
+      );
+      if (cErr) throw cErr;
+    }
+
+    return this.get(jobId) as Promise<Job>;
   },
 
   async update(id, patch) {
-    // TODO[supabase]:
-    //   const { data, error } = await supabase
-    //     .from("jobs")
-    //     .update(jobToRow(patch))
-    //     .eq("id", id)
-    //     .select()
-    //     .single();
-    //   if (error) throw error;
-    //   return rowToJob(data);
-    void id; void patch;
-    throw NOT_IMPLEMENTED("jobs.update");
+    // Only map scalar columns — nested arrays go through their own set* methods.
+    const sql: Record<string, unknown> = {};
+    if (patch.name                !== undefined) sql.name                 = patch.name;
+    if (patch.type                !== undefined) sql.type                 = patch.type;
+    if (patch.stage               !== undefined) sql.stage                = patch.stage;
+    if (patch.constructionCompany !== undefined) sql.construction_company = patch.constructionCompany;
+    if (patch.location            !== undefined) sql.location             = patch.location;
+    if (patch.bidSize             !== undefined) sql.bid_size             = patch.bidSize;
+    if (patch.estimatedTotalCost  !== undefined) sql.estimated_total_cost = patch.estimatedTotalCost;
+    if (patch.marginPercent       !== undefined) sql.margin_percent       = patch.marginPercent;
+    if (patch.actualCost          !== undefined) sql.actual_cost          = patch.actualCost;
+    if (patch.estimatedWeeks      !== undefined) sql.estimated_weeks      = patch.estimatedWeeks;
+    if (patch.startDate           !== undefined) sql.start_date           = patch.startDate  || null;
+    if (patch.endDate             !== undefined) sql.end_date             = patch.endDate    || null;
+    if (patch.completedAt         !== undefined) sql.completed_at         = patch.completedAt || null;
+    if (patch.archivedAt          !== undefined) sql.archived_at          = patch.archivedAt  || null;
+    if (patch.archiveReason       !== undefined) sql.archive_reason       = patch.archiveReason ?? null;
+    if (patch.archiveLabel        !== undefined) sql.archive_label        = patch.archiveLabel  ?? null;
+    if (patch.notes               !== undefined) sql.notes                = patch.notes;
+
+    if (Object.keys(sql).length > 0) {
+      const { error } = await supabase.from("jobs").update(sql).eq("id", id);
+      if (error) throw error;
+    }
+
+    return this.get(id) as Promise<Job>;
   },
 
-  async archive(id) {
-    // TODO[supabase]:
-    //   await supabase.from("jobs")
-    //     .update({ archived_at: new Date().toISOString().split("T")[0] })
-    //     .eq("id", id).single();
-    void id;
-    throw NOT_IMPLEMENTED("jobs.archive");
+  async archive(id, reason, label?) {
+    const job = await this.get(id);
+    if (!job) throw new Error(`Job ${id} not found`);
+    if (job.stage !== "Bid") throw new Error("Only Bid-stage jobs can be archived");
+    return this.update(id, { archivedAt: today(), archiveReason: reason, archiveLabel: label });
   },
 
   async unarchive(id) {
-    // TODO[supabase]:
-    //   await supabase.from("jobs")
-    //     .update({ archived_at: null })
-    //     .eq("id", id).single();
-    void id;
-    throw NOT_IMPLEMENTED("jobs.unarchive");
+    const { error } = await supabase
+      .from("jobs")
+      .update({ archived_at: null, archive_reason: null, archive_label: null })
+      .eq("id", id);
+    if (error) throw error;
+    return this.get(id) as Promise<Job>;
   },
 
   async setContacts(id, contacts) {
-    // TODO[supabase]: easiest correct approach is delete-all-then-insert in a
-    // transaction (avoids diffing against the existing rows by id). Use the
-    // RPC pattern or wrap in supabase.rpc("set_job_contacts", { job_id, rows }).
-    void id; void contacts;
-    throw NOT_IMPLEMENTED("jobs.setContacts");
+    const { error: delErr } = await supabase.from("job_contacts").delete().eq("job_id", id);
+    if (delErr) throw delErr;
+
+    if (contacts.length > 0) {
+      const { error: insErr } = await supabase.from("job_contacts").insert(
+        contacts.map((c, i) => ({
+          job_id: id, position: i,
+          name: c.name ?? null, role: c.role ?? null, phone: c.phone ?? null,
+          email: c.email ?? null, company: c.company ?? null,
+          address: c.address ?? null, notes: c.notes ?? null,
+        }))
+      );
+      if (insErr) throw insErr;
+    }
+
+    return this.get(id) as Promise<Job>;
   },
 
   async setMaterials(id, materials) {
-    // TODO[supabase]: same diff-or-replace pattern as setContacts.
-    void id; void materials;
-    throw NOT_IMPLEMENTED("jobs.setMaterials");
+    const { error: delErr } = await supabase.from("job_materials").delete().eq("job_id", id);
+    if (delErr) throw delErr;
+
+    if (materials.length > 0) {
+      const { error: insErr } = await supabase.from("job_materials").insert(
+        materials.map((m) => ({
+          // No explicit id — DB generates a UUID. get() below returns the assigned IDs.
+          job_id: id, name: m.name, quantity: m.quantity,
+          unit_cost: m.unitCost, status: m.status,
+          ordered_at: m.orderedAt ?? null, delivered_at: m.deliveredAt ?? null,
+        }))
+      );
+      if (insErr) throw insErr;
+    }
+
+    return this.get(id) as Promise<Job>;
   },
 
   async setLaborLines(id, lines) {
-    // TODO[supabase]: same diff-or-replace pattern as setContacts.
-    void id; void lines;
-    throw NOT_IMPLEMENTED("jobs.setLaborLines");
+    const { error: delErr } = await supabase.from("job_labor_lines").delete().eq("job_id", id);
+    if (delErr) throw delErr;
+
+    if (lines.length > 0) {
+      const { error: insErr } = await supabase.from("job_labor_lines").insert(
+        lines.map((l) => ({
+          job_id: id, worker_id: l.workerId,
+          pay_rate: l.payRate, pay_type: l.payType ?? "hourly",
+          estimated_hours: l.estimatedHours, actual_hours: l.actualHours,
+        }))
+      );
+      if (insErr) throw insErr;
+    }
+
+    return this.get(id) as Promise<Job>;
   },
 
   async addFile(id, file) {
-    // TODO[supabase]: insert into job_files. The row carries `storage_path`
-    // (returned from the storage helper), not the bytes themselves.
-    void id; void file;
-    throw NOT_IMPLEMENTED("jobs.addFile");
+    const { error } = await supabase.from("job_files").insert({
+      job_id:       id,
+      name:         file.name,
+      storage_path: file.storagePath ?? null,
+      uploaded_at:  file.uploadedAt,
+    });
+    if (error) throw error;
+    return this.get(id) as Promise<Job>;
   },
 
   async removeFile(id, fileId) {
-    // TODO[supabase]: delete from job_files + remove the storage object.
-    //   await supabase.from("job_files").delete().eq("id", fileId);
-    //   await supabase.storage.from("blueprints").remove([storagePath]);
-    void id; void fileId;
-    throw NOT_IMPLEMENTED("jobs.removeFile");
+    // Fetch the storage path before deleting the row so we can remove the bytes too.
+    const { data: row } = await supabase
+      .from("job_files")
+      .select("storage_path")
+      .eq("id", fileId)
+      .single();
+
+    const { error } = await supabase.from("job_files").delete().eq("id", fileId);
+    if (error) throw error;
+
+    const storagePath = (row as Record<string, unknown> | null)?.storage_path as string | undefined;
+    if (storagePath) {
+      // Best-effort — don't fail the whole operation if Storage removal errors.
+      await supabase.storage.from("job-files").remove([storagePath]);
+    }
+
+    return this.get(id) as Promise<Job>;
   },
 };

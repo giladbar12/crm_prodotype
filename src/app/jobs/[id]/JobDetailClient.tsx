@@ -40,6 +40,8 @@ import {
   unarchiveJob,
   addJobFile,
   removeJobFile,
+  uploadJobFileAction,
+  getSignedFileUrl,
 } from "@/server/actions/jobs";
 
 /** Convert a possibly-empty input string into a number, defaulting to 0. */
@@ -916,10 +918,18 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
                 >
                   <span className="mono" style={{ fontSize: 11, color: "var(--amber)", letterSpacing: "0.2em" }}>[PDF]</span>
                   <div style={{ flex: 1 }}>
-                    {file.url ? (
+                    {(file.storagePath || file.url) ? (
                       <a
                         href="#"
-                        onClick={(e) => { e.preventDefault(); openPdfDataUrl(file.url!); }}
+                        onClick={async (e) => {
+                          e.preventDefault();
+                          if (file.storagePath) {
+                            const url = await getSignedFileUrl(file.storagePath);
+                            window.open(url, "_blank");
+                          } else if (file.url) {
+                            openPdfDataUrl(file.url);
+                          }
+                        }}
                         style={{
                           fontWeight: 500,
                           marginBottom: 2,
@@ -936,12 +946,19 @@ export default function JobDetailClient({ initialJob, initialWorkers }: Props) {
                     )}
                     <div className="label-caps" style={{ fontSize: 10, marginTop: 3 }}>UPLOADED · {file.uploadedAt}</div>
                   </div>
-                  {file.url && !isEditing("files") && (
+                  {(file.storagePath || file.url) && !isEditing("files") && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
                       style={{ flexShrink: 0 }}
-                      onClick={() => openPdfDataUrl(file.url!)}
+                      onClick={async () => {
+                        if (file.storagePath) {
+                          const url = await getSignedFileUrl(file.storagePath);
+                          window.open(url, "_blank");
+                        } else if (file.url) {
+                          openPdfDataUrl(file.url);
+                        }
+                      }}
                     >
                       View
                     </button>
@@ -1349,27 +1366,16 @@ function FileUploadButton({
     if (files.length === 0) return;
     setError(null);
     setUploading(true);
-    const today = new Date().toISOString().split("T")[0];
     try {
       for (const file of files) {
         if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
           setError("Only PDF files are accepted");
           continue;
         }
-        const url = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
-        const newFile: import("@/data/store").JobFile = {
-          id: Math.random().toString(36).substring(2, 10),
-          name: file.name,
-          uploadedAt: today,
-          url,
-        };
-        const updated = await addJobFile(jobId, newFile);
-        const saved = updated.files.find((f) => f.name === file.name && f.uploadedAt === today);
+        const formData = new FormData();
+        formData.append("file", file);
+        const updated = await uploadJobFileAction(jobId, formData);
+        const saved = updated.files.find((f) => f.name === file.name);
         if (saved) onUploaded(saved);
       }
     } catch {
