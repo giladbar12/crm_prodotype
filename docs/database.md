@@ -137,7 +137,7 @@ Server-side code uses the **service role key**, which bypasses RLS entirely. The
 3. Because "Automatically expose new tables" is OFF (the project default), you must also run:
 
 ```sql
-GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role, authenticated, anon;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role, authenticated;
 ```
 
 Without step 3, all repo calls will fail with `permission denied for table <name>` (Postgres error `42501`), even with the service role key, because `GRANT` and RLS are separate enforcement layers.

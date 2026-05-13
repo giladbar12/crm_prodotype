@@ -34,7 +34,7 @@ supabase/migrations/0001_init.sql
 Then, because "Automatically expose new tables" is OFF, also run:
 
 ```sql
-GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role, authenticated, anon;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role, authenticated;
 ```
 
 Skipping this causes `permission denied for table <name>` (error code `42501`) on every data call.
