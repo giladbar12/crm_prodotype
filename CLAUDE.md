@@ -61,7 +61,7 @@ Files are uploaded from the client as a `FormData` with a raw `File` object. The
 
 After running the migration in the Supabase SQL Editor, also run:
 ```sql
-GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role, authenticated, anon;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role, authenticated;
 ```
 This is required when "Automatically expose new tables" is OFF (the secure default).
 
