@@ -54,8 +54,10 @@ export interface JobFile {
   id: string;
   name: string;
   uploadedAt: string;
-  /** Base64 data URL for the in-memory backend; will become a Supabase Storage URL once wired. */
+  /** Base64 data URL — memory backend only. Undefined once Supabase Storage is active. */
   url?: string;
+  /** Supabase Storage path, e.g. "job-abc/xyz-floor-plan.pdf". Used to generate signed URLs. */
+  storagePath?: string;
 }
 
 export interface Contact {

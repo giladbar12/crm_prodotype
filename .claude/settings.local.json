@@ -11,7 +11,9 @@
       "Bash(rtk find *)",
       "Bash(rtk read *)",
       "Bash(echo \"EXIT:$?\")",
-      "Bash(node -e \"console.log\\(require\\('./node_modules/next/package.json'\\).version\\)\")"
+      "Bash(node -e \"console.log\\(require\\('./node_modules/next/package.json'\\).version\\)\")",
+      "PowerShell(New-Item -ItemType Directory -Path \"C:\\\\Users\\\\gilad\\\\Documents\\\\playgroud\\\\crm_prodotype\\\\supabase\\\\migrations\" -Force)",
+      "PowerShell(New-Item -ItemType Directory -Path \"C:\\\\Users\\\\gilad\\\\Documents\\\\playgroud\\\\crm_prodotype\\\\src\\\\app\\\\auth\\\\callback\" -Force)"
     ]
   }
 }

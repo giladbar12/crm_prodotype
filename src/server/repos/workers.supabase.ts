@@ -1,59 +1,87 @@
-/**
- * Supabase implementation of WorkerRepo — STUB.
- * See jobs.supabase.ts for the design rationale.
- */
+import type { Worker } from "@/data/store";
 import type { WorkerRepo } from "./types";
-import { NOT_IMPLEMENTED } from "./_supabase-stub";
+import { createServiceClient } from "@/server/supabase";
+
+const supabase = createServiceClient();
+
+const today = (): string => new Date().toISOString().split("T")[0];
+
+function rowToWorker(row: Record<string, unknown>): Worker {
+  return {
+    id:         row.id as string,
+    name:       row.name as string,
+    payRate:    Number(row.pay_rate),
+    payType:    (row.pay_type as Worker["payType"]) ?? "hourly",
+    archivedAt: (row.archived_at as string) ?? undefined,
+  };
+}
 
 export const supabaseWorkerRepo: WorkerRepo = {
   async list() {
-    // TODO[supabase]:
-    //   const { data, error } = await supabase.from("workers")
-    //     .select("*").order("created_at", { ascending: true });
-    throw NOT_IMPLEMENTED("workers.list");
+    const { data, error } = await supabase
+      .from("workers")
+      .select("*")
+      .order("name");
+    if (error) throw error;
+    return (data ?? []).map((r) => rowToWorker(r as Record<string, unknown>));
   },
 
   async get(id) {
-    // TODO[supabase]:
-    //   const { data } = await supabase.from("workers").select("*").eq("id", id).maybeSingle();
-    void id;
-    throw NOT_IMPLEMENTED("workers.get");
+    const { data, error } = await supabase
+      .from("workers")
+      .select("*")
+      .eq("id", id)
+      .single();
+    if (error) {
+      if (error.code === "PGRST116") return null;
+      throw error;
+    }
+    return rowToWorker(data as Record<string, unknown>);
   },
 
   async create(input) {
-    // TODO[supabase]:
-    //   const { data, error } = await supabase.from("workers")
-    //     .insert({ ...input, owner_id: session.userId })
-    //     .select().single();
-    void input;
-    throw NOT_IMPLEMENTED("workers.create");
+    const { data, error } = await supabase
+      .from("workers")
+      .insert({
+        name:     input.name,
+        pay_rate: input.payRate,
+        pay_type: input.payType ?? "hourly",
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return rowToWorker(data as Record<string, unknown>);
   },
 
   async update(id, patch) {
-    // TODO[supabase]:
-    //   await supabase.from("workers").update(patch).eq("id", id);
-    void id; void patch;
-    throw NOT_IMPLEMENTED("workers.update");
+    const sql: Record<string, unknown> = {};
+    if (patch.name       !== undefined) sql.name       = patch.name;
+    if (patch.payRate    !== undefined) sql.pay_rate   = patch.payRate;
+    if (patch.payType    !== undefined) sql.pay_type   = patch.payType;
+    if (patch.archivedAt !== undefined) sql.archived_at = patch.archivedAt ?? null;
+
+    const { data, error } = await supabase
+      .from("workers")
+      .update(sql)
+      .eq("id", id)
+      .select()
+      .single();
+    if (error) throw error;
+    return rowToWorker(data as Record<string, unknown>);
   },
 
   async archive(id) {
-    // TODO[supabase]:
-    //   await supabase.from("workers")
-    //     .update({ archived_at: new Date().toISOString() })
-    //     .eq("id", id);
-    //   .single();
-    void id;
-    throw NOT_IMPLEMENTED("workers.archive");
+    return this.update(id, { archivedAt: today() });
   },
 
   async unarchive(id) {
-    // TODO[supabase]:
-    //   await supabase.from("workers")
-    //     .update({ archived_at: null })
-    //     .eq("id", id)
-    //     .single();
-    void id;
-    throw NOT_IMPLEMENTED("workers.unarchive");
+    const { data, error } = await supabase
+      .from("workers")
+      .update({ archived_at: null })
+      .eq("id", id)
+      .select()
+      .single();
+    if (error) throw error;
+    return rowToWorker(data as Record<string, unknown>);
   },
-
 };

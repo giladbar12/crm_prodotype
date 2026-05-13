@@ -25,6 +25,7 @@ import {
 } from "@/server/schemas";
 
 import type { JobFile } from "@/data/store";
+import { uploadJobFile, getJobFileUrl } from "@/server/storage";
 
 /* â”€â”€ Reads â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
@@ -252,11 +253,28 @@ export async function updateWorkerJobLine(
   return updated;
 }
 
-export async function addJobFile(jobId: string, file: import('@/data/store').JobFile) {
+export async function addJobFile(jobId: string, file: JobFile) {
   await requireSession();
   const job = await jobsRepo.addFile(jobId, file);
   revalidatePath("/jobs/[id]", "page");
   return job;
+}
+
+/** Uploads bytes to Supabase Storage then persists the metadata row. */
+export async function uploadJobFileAction(jobId: string, formData: FormData) {
+  await requireSession();
+  const file = formData.get("file") as File;
+  if (!file) throw new Error("No file in FormData");
+  const meta = await uploadJobFile(jobId, file);
+  const job  = await jobsRepo.addFile(jobId, meta);
+  revalidatePath("/jobs/[id]", "page");
+  return job;
+}
+
+/** Returns a short-lived signed URL for a stored file. Call at view time only. */
+export async function getSignedFileUrl(storagePath: string): Promise<string> {
+  await requireSession();
+  return getJobFileUrl(storagePath);
 }
 
 export async function removeJobFile(jobId: string, fileId: string) {
